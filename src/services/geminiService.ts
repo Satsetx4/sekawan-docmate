@@ -20,36 +20,46 @@ const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 export const FALLBACK_MODELS: GeminiModelInfo[] = [
   {
-    id: 'gemini-2.5-flash',
-    name: 'models/gemini-2.5-flash',
-    displayName: 'Gemini 2.5 Flash',
-    description: 'Cepat, akurat untuk surat, OCR tulisan tangan, dan parafrase harian.',
+    id: 'gemini-4-hydrogen',
+    name: 'models/gemini-4-hydrogen',
+    displayName: 'Gemini 4 Hydrogen',
+    description:
+      'Default utama (Free Tier): cepat & tajam untuk surat, OCR tulisan tangan, dan parafrase akademis.',
     tier: 'fast',
     badge: 'Cepat & Hemat',
   },
   {
-    id: 'gemini-2.5-flash-lite',
-    name: 'models/gemini-2.5-flash-lite',
-    displayName: 'Gemini 2.5 Flash-Lite',
+    id: 'gemini-3.8-flash',
+    name: 'models/gemini-3.8-flash',
+    displayName: 'Gemini 3.8 Flash',
+    description: 'Cadangan cepat dan tangguh di jalur gratis untuk dokumen harian.',
+    tier: 'fast',
+    badge: 'Cepat & Hemat',
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    name: 'models/gemini-3.5-flash-lite',
+    displayName: 'Gemini 3.5 Flash-Lite',
     description: 'Paling ringan dan hemat kuota untuk rumus Excel & olah data massal.',
     tier: 'fast',
     badge: 'Cepat & Hemat',
   },
   {
-    id: 'gemini-2.5-pro',
-    name: 'models/gemini-2.5-pro',
-    displayName: 'Gemini 2.5 Pro',
-    description: 'Penalaran tertinggi untuk skripsi, dokumen kompleks, dan tulisan tangan sulit.',
+    id: 'gemini-4-carbon',
+    name: 'models/gemini-4-carbon',
+    displayName: 'Gemini 4 Carbon',
+    description:
+      'Penalaran tertinggi (Paid Tier) untuk skripsi, dokumen kompleks, dan tulisan tangan sulit.',
     tier: 'accurate',
     badge: 'Akurasi Tinggi',
   },
   {
-    id: 'gemini-2.0-flash',
-    name: 'models/gemini-2.0-flash',
-    displayName: 'Gemini 2.0 Flash',
-    description: 'Stabil dan cepat sebagai cadangan serbaguna.',
-    tier: 'fast',
-    badge: 'Cepat & Hemat',
+    id: 'gemini-4-neon',
+    name: 'models/gemini-4-neon',
+    displayName: 'Gemini 4 Neon',
+    description: 'Kuat untuk struktur kompleks dan rumus Excel lanjutan (Paid Tier).',
+    tier: 'accurate',
+    badge: 'Akurasi Tinggi',
   },
 ];
 
@@ -88,6 +98,8 @@ function classifyModel(raw: RawGeminiModel): GeminiModelInfo | null {
   if (!methods.includes('generateContent')) return null;
 
   const isAccurate =
+    lower.includes('carbon') ||
+    lower.includes('neon') ||
     lower.includes('pro') ||
     lower.includes('ultra') ||
     lower.includes('thinking');
@@ -165,7 +177,7 @@ async function callGeminiGenerateContent(
   modelId: string,
   body: GeminiRequestBody
 ): Promise<{ text: string; modelUsed: string }> {
-  const cleanModel = normalizeModelId(modelId || 'gemini-2.5-flash');
+  const cleanModel = normalizeModelId(modelId || 'gemini-4-hydrogen');
   const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const response = await fetch(url, {
@@ -298,6 +310,29 @@ export function convertFormulaDelimiter(
   return result;
 }
 
+function dedupeAndSortModels(models: GeminiModelInfo[]): GeminiModelInfo[] {
+  const seen = new Set<string>();
+  const unique = models.filter((m) => {
+    if (seen.has(m.id)) return false;
+    seen.add(m.id);
+    return true;
+  });
+
+  const score = (id: string) => {
+    if (id === 'gemini-4-hydrogen') return 0;
+    if (id === 'gemini-4-carbon') return 1;
+    if (id === 'gemini-4-neon') return 2;
+    if (id === 'gemini-3.8-flash') return 3;
+    if (id === 'gemini-3.5-flash-lite') return 4;
+    if (id.includes('gemini-4')) return 5;
+    if (id.includes('gemini-3')) return 6;
+    if (id.includes('gemini-2.5')) return 7;
+    return 10;
+  };
+
+  return [...unique].sort((a, b) => score(a.id) - score(b.id));
+}
+
 export async function fetchAvailableModels(
   apiKey: string
 ): Promise<GeminiModelInfo[]> {
@@ -324,27 +359,7 @@ export async function fetchAvailableModels(
       return FALLBACK_MODELS;
     }
 
-    // Prioritize popular 2.5 / 2.0 models at the top, keep unique IDs
-    const seen = new Set<string>();
-    const unique = classified.filter((m) => {
-      if (seen.has(m.id)) return false;
-      seen.add(m.id);
-      return true;
-    });
-
-    unique.sort((a, b) => {
-      const score = (id: string) => {
-        if (id === 'gemini-2.5-flash') return 0;
-        if (id === 'gemini-2.5-pro') return 1;
-        if (id === 'gemini-2.5-flash-lite') return 2;
-        if (id.includes('2.5')) return 3;
-        if (id.includes('2.0')) return 4;
-        return 10;
-      };
-      return score(a.id) - score(b.id);
-    });
-
-    return unique;
+    return dedupeAndSortModels(classified);
   } catch (err) {
     if (err instanceof Error && err.message.includes('API Key')) {
       throw err;
@@ -378,7 +393,7 @@ export async function testApiKey(
     .map(classifyModel)
     .filter((m): m is GeminiModelInfo => m !== null);
 
-  const finalModels = models.length > 0 ? models : FALLBACK_MODELS;
+  const finalModels = models.length > 0 ? dedupeAndSortModels(models) : FALLBACK_MODELS;
   return {
     ok: true,
     models: finalModels,

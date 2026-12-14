@@ -21,7 +21,7 @@ export const MAX_ANALYTICS_EVENTS = 100;
 
 export const DEFAULT_SETTINGS: DocMateSettings = {
   apiKey: '',
-  selectedModel: 'gemini-2.5-flash',
+  selectedModel: 'gemini-4-hydrogen',
   docxFont: 'Times New Roman',
   docxSpacing: 1.15,
   formulaDelimiter: ';',
