@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="id" class="dark" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Sekawan DocMate | Asisten Editor Word, Excel, Surat &amp; Scan Dokumen</title>
+    <meta
+      name="description"
+      content="Asisten editor cerdas untuk MS Word, MS Excel, dan Web Studio: buat surat rapi ke .docx, ubah foto atau PDF jadi dokumen siap pakai, parafrase akademis bebas kaku, dan rumus Excel berbahasa Indonesia."
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="google-site-verification" content="" />
+    <link rel="canonical" href="https://sekawan-docmate.vercel.app/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/office/icon-80.png" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="id_ID" />
+    <meta property="og:site_name" content="Sekawan DocMate" />
+    <meta property="og:title" content="Sekawan DocMate | Meja Editor Word, Excel &amp; Dokumen" />
+    <meta
+      property="og:description"
+      content="Add-in ringan untuk MS Word &amp; MS Excel plus Web Studio: tulis surat, salin foto tulisan tangan jadi Word/Excel, parafrase akademis, dan buat rumus Excel tanpa ribet."
+    />
+    <meta property="og:url" content="https://sekawan-docmate.vercel.app/" />
+    <meta property="og:image" content="https://sekawan-docmate.vercel.app/office/icon-80.png" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Sekawan DocMate | Meja Editor Word, Excel &amp; Dokumen" />
+    <meta
+      name="twitter:description"
+      content="Buat surat ke .docx, scan foto/PDF ke Word &amp; Excel, parafrase akademis, dan asisten rumus Excel langsung dari panel Office atau browser."
+    />
+    <meta name="twitter:image" content="https://sekawan-docmate.vercel.app/office/icon-80.png" />
+
+    <!-- Anti-FOUC Theme Boot Script (runs before first paint) -->
+    <script>
+      (function () {
+        try {
+          var stored = window.localStorage.getItem('sekawan_docmate_theme');
+          var theme = stored === 'light' ? 'light' : 'dark';
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          root.classList.remove('dark', 'light');
+          root.classList.add(theme);
+          root.style.colorScheme = theme;
+        } catch (e) {
+          document.documentElement.dataset.theme = 'dark';
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
+
+    <!-- Editorial Typography: Fraunces (Display), Plus Jakarta Sans (Body), JetBrains Mono (Formulas) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Structured Data: Organization & SoftwareApplication -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "name": "Sekawan Digital",
+            "url": "https://sekawan-docmate.vercel.app/",
+            "logo": "https://sekawan-docmate.vercel.app/office/icon-80.png"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "Sekawan DocMate",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web, Microsoft Word, Microsoft Excel",
+            "inLanguage": "id",
+            "url": "https://sekawan-docmate.vercel.app/",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "@id": "#free-byok",
+              "priceCurrency": "IDR"
+            }
+          }
+        ]
+      }
+    </script>
+
+    <!-- Microsoft Office.js (non-blocking for standalone Web Studio) -->
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js" async></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

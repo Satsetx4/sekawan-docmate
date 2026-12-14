@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://sekawan-docmate.vercel.app/sitemap.xml
