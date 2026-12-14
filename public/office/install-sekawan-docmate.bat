@@ -5,7 +5,9 @@ title Pemasang Add-in Sekawan DocMate (Word & Excel)
 set "ADDIN_DIR=%USERPROFILE%\SekawanDocMateAddin"
 set "MANIFEST_URL=https://sekawan-docmate.vercel.app/office/manifest.xml"
 set "MANIFEST_PATH=%ADDIN_DIR%\manifest.xml"
-set "REG_KEY=HKCU\Software\Microsoft\Office\16.0\WEF\TrustedCatalogs\{7C9E6679-7425-40DE-944B-E07FC1F90AE7}"
+set "ADDIN_ID=7c9e6679-7425-40de-944b-e07fc1f90ae7"
+set "DEV_REG_KEY=HKCU\Software\Microsoft\Office\16.0\WEF\Developer"
+set "OLD_CATALOG_KEY=HKCU\Software\Microsoft\Office\16.0\WEF\TrustedCatalogs\{7C9E6679-7425-40DE-944B-E07FC1F90AE7}"
 
 echo ============================================================
 echo   SEKAWAN DOCMATE - PEMASANG ADD-IN MS WORD ^& EXCEL
@@ -39,26 +41,25 @@ if exist "%~dp0manifest.xml" (
   echo       Berhasil diunduh ke %MANIFEST_PATH%
 )
 
-echo [2/3] Mendaftarkan Trusted Catalog di Windows (tanpa hak Admin)...
-reg add "%REG_KEY%" /v "Id" /t REG_SZ /d "{7C9E6679-7425-40DE-944B-E07FC1F90AE7}" /f >nul
-reg add "%REG_KEY%" /v "Url" /t REG_SZ /d "%ADDIN_DIR%" /f >nul
-reg add "%REG_KEY%" /v "Flags" /t REG_DWORD /d 1 /f >nul
+echo [2/3] Mendaftarkan Add-in resmi di Windows (WEF\Developer, tanpa hak Admin)...
+reg delete "%OLD_CATALOG_KEY%" /f >nul 2>&1
+reg add "%DEV_REG_KEY%" /v "%ADDIN_ID%" /t REG_SZ /d "%MANIFEST_PATH%" /f >nul
 if errorlevel 1 (
-  echo [GAGAL] Gagal menulis konfigurasi TrustedCatalogs di Registry.
+  echo [GAGAL] Gagal menulis konfigurasi Add-in ke Registry Windows.
   pause
   exit /b 1
 )
-echo       Katalog lokal berhasil didaftarkan.
+echo       Add-in Sekawan DocMate berhasil didaftarkan.
 
-echo [3/3] Selesai! Ikuti 3 langkah aktivasi di Microsoft Word / Excel:
+echo [3/3] Selesai! Ikuti langkah berikut di Microsoft Word / Excel 365:
 echo.
-echo   Langkah 1: Tutup lalu buka kembali Microsoft Word atau Excel.
-echo   Langkah 2: Buka tab "Sisipkan" (Insert) atau "Beranda" (Home),
-echo              klik "Add-in Saya" (My Add-ins) / "Add-ins".
-echo   Langkah 3: Pilih tab "FOLDER BERSAMA" (SHARED FOLDER), lalu klik
-echo              "Sekawan DocMate" dan tekan Tambah (Add).
-echo.
-echo   Setelah aktif, tombol "Buka DocMate" akan muncul di tab Beranda (Home).
+echo   Langkah 1: Tutup total (semua jendela) lalu buka kembali
+echo              Microsoft Word atau Microsoft Excel.
+echo   Langkah 2: Cek langsung tab "Beranda" (Home) di pojok kanan ribbon
+echo              untuk tombol "Buka DocMate".
+echo   Langkah 3: Jika belum muncul di ribbon, klik menu "Add-ins" di tab
+echo              Home, pilih "More Add-ins" / "My Add-ins", lalu buka
+echo              bagian "Developer Add-ins" dan klik "Sekawan DocMate".
 echo ============================================================
 pause
 endlocal

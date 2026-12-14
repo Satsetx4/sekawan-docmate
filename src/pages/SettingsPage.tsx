@@ -481,7 +481,7 @@ export function SettingsPage({
               Langkah 2: Jalankan installer
             </p>
             <p className="leading-relaxed">
-              Klik dua kali <code className="font-mono text-[var(--text-primary)]">install-sekawan-docmate.bat</code> untuk mendaftarkan folder katalog terpercaya.
+              Klik dua kali <code className="font-mono text-[var(--text-primary)]">install-sekawan-docmate.bat</code> untuk mendaftarkan add-in langsung di Windows (tanpa perlu Shared Folder/hak Admin).
             </p>
           </div>
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5 space-y-1">
@@ -489,7 +489,7 @@ export function SettingsPage({
               Langkah 3: Buka di Office
             </p>
             <p className="leading-relaxed">
-              Di MS Word atau Excel, buka tab <strong>Home / Insert &gt; Add-ins &gt; Shared Folder</strong> lalu pilih <strong>Sekawan DocMate</strong>.
+              Tutup total lalu buka ulang MS Word atau Excel. Cek tombol <strong>Buka DocMate</strong> di tab <strong>Home (Beranda)</strong>, atau buka <strong>Add-ins &gt; More Add-ins &gt; Developer Add-ins</strong>.
             </p>
           </div>
         </div>
