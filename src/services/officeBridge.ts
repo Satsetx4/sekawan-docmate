@@ -10,16 +10,22 @@ function getOfficeGlobal(): typeof Office | undefined {
   return (window as unknown as { Office?: typeof Office }).Office;
 }
 
+function resolveHostFromValue(host: unknown, office?: typeof Office): HostContext {
+  if (!host) return 'web';
+  if (office?.HostType?.Word && host === office.HostType.Word) return 'word';
+  if (office?.HostType?.Excel && host === office.HostType.Excel) return 'excel';
+  const normalized = String(host).toLowerCase();
+  if (normalized === 'word') return 'word';
+  if (normalized === 'excel') return 'excel';
+  return 'web';
+}
+
 export function detectHostContext(): HostContext {
   try {
     const office = getOfficeGlobal();
     const host = office?.context?.host;
-    if (!office || !host) return 'web';
-    if (host === office.HostType?.Word || String(host).toLowerCase() === 'word') {
-      return 'word';
-    }
-    if (host === office.HostType?.Excel || String(host).toLowerCase() === 'excel') {
-      return 'excel';
+    if (office && host) {
+      return resolveHostFromValue(host, office);
     }
     return 'web';
   } catch {
@@ -32,23 +38,63 @@ export function isOfficeHost(): boolean {
   return ctx === 'word' || ctx === 'excel';
 }
 
+function waitForOfficeGlobal(maxWaitMs = 2500): Promise<typeof Office | undefined> {
+  const existing = getOfficeGlobal();
+  if (existing && typeof existing.onReady === 'function') {
+    return Promise.resolve(existing);
+  }
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve(undefined);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: typeof Office | undefined) => {
+      if (settled) return;
+      settled = true;
+      window.clearInterval(pollTimer);
+      window.clearTimeout(timeoutTimer);
+      resolve(val);
+    };
+
+    const check = () => {
+      const office = getOfficeGlobal();
+      if (office && typeof office.onReady === 'function') {
+        finish(office);
+      }
+    };
+
+    const officeScript = document.querySelector<HTMLScriptElement>(
+      'script[src*="office.js"]'
+    );
+    if (officeScript) {
+      officeScript.addEventListener('load', check, { once: true });
+      officeScript.addEventListener('error', () => finish(undefined), { once: true });
+    }
+
+    const pollTimer = window.setInterval(check, 80);
+    const timeoutTimer = window.setTimeout(() => finish(getOfficeGlobal()), maxWaitMs);
+  });
+}
+
 export async function initOfficeBridge(): Promise<HostContext> {
-  const office = getOfficeGlobal();
+  const office = await waitForOfficeGlobal(2500);
   if (!office || typeof office.onReady !== 'function') {
     return 'web';
   }
 
   try {
-    await new Promise<void>((resolve) => {
-      const timeout = window.setTimeout(() => resolve(), 1500);
-      office.onReady(() => {
+    const readyHost = await new Promise<HostContext>((resolve) => {
+      const timeout = window.setTimeout(() => resolve(detectHostContext()), 2000);
+      office.onReady((info) => {
         window.clearTimeout(timeout);
-        resolve();
+        const fromInfo = resolveHostFromValue(info?.host, office);
+        resolve(fromInfo !== 'web' ? fromInfo : detectHostContext());
       });
     });
-    return detectHostContext();
+    return readyHost;
   } catch {
-    return 'web';
+    return detectHostContext();
   }
 }
 

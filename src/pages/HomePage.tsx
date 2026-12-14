@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Camera,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Download,
   FileSignature,
@@ -12,6 +13,7 @@ import {
   Globe,
   KeyRound,
   MessageSquareText,
+  Settings,
   Sparkles,
   Table2,
 } from 'lucide-react';
@@ -26,6 +28,7 @@ interface FeatureItem {
   title: string;
   tag: string;
   description: string;
+  compactHint: string;
   Icon: typeof FileSignature;
   hosts: ('word' | 'excel' | 'web')[];
 }
@@ -37,6 +40,7 @@ const ALL_FEATURES: FeatureItem[] = [
     tag: 'Dokumen & .docx',
     description:
       'Lamaran kerja, surat izin, undangan, atau kuasa tanpa repot atur margin. Langsung siap unduh .docx atau masuk ke MS Word.',
+    compactHint: 'Susun surat resmi & sisipkan langsung ke dokumen',
     Icon: FileSignature,
     hosts: ['word', 'web'],
   },
@@ -46,6 +50,7 @@ const ALL_FEATURES: FeatureItem[] = [
     tag: 'OCR + Ctrl+V',
     description:
       'Foto catatan tulisan tangan, tangkap layar Ctrl+V, atau PDF jadi dokumen Word rapi maupun tabel Excel bersih.',
+    compactHint: 'Ubah foto catatan atau Ctrl+V jadi teks & tabel',
     Icon: Camera,
     hosts: ['word', 'excel', 'web'],
   },
@@ -55,6 +60,7 @@ const ALL_FEATURES: FeatureItem[] = [
     tag: 'Skripsi & Resmi',
     description:
       'Haluskan kalimat kaku agar mengalir alami sesuai EYD atau gaya akademis, lengkap dengan perbandingan Sebelum & Sesudah.',
+    compactHint: 'Haluskan teks terblok + Track Changes otomatis',
     Icon: Sparkles,
     hosts: ['word', 'web'],
   },
@@ -64,6 +70,7 @@ const ALL_FEATURES: FeatureItem[] = [
     tag: 'Rumus ; / ,',
     description:
       'Jelaskan kebutuhan dalam bahasa sehari-hari untuk mendapat rumus siap salin beserta opsi olah ratusan baris.',
+    compactHint: 'Buat rumus ; / , dan olah data massal per baris',
     Icon: Table2,
     hosts: ['excel', 'web'],
   },
@@ -73,6 +80,7 @@ const ALL_FEATURES: FeatureItem[] = [
     tag: 'EYD & Pustaka APA',
     description:
       'Cek typo cepat, susun daftar pustaka APA, ringkas naskah panjang, atau terjemahan langsung di sebelah teks Anda.',
+    compactHint: 'Cek EYD, susun daftar pustaka APA, ringkas cepat',
     Icon: MessageSquareText,
     hosts: ['word', 'excel', 'web'],
   },
@@ -104,6 +112,14 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
     return ALL_FEATURES;
   }, [host]);
 
+  const isOfficeDocked = host === 'word' || host === 'excel';
+  const isDockedReady = isOfficeDocked && hasApiKey;
+
+  const dockedFeatures = useMemo(
+    () => orderedFeatures.filter((feat) => feat.hosts.includes(host)),
+    [orderedFeatures, host]
+  );
+
   const primaryFeature = orderedFeatures[0];
   const secondaryFeatures = orderedFeatures.slice(1);
 
@@ -111,6 +127,94 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
     trackEvent('cta_click', `home_open_${label}`, '/');
     onNavigate(path);
   };
+
+  // Mode Fokus Office: saat sudah ter-dock di Word/Excel dan API Key aktif,
+  // tampilkan hanya fungsional utama tanpa hero, kartu status panjang, atau promo installer.
+  if (isDockedReady) {
+    return (
+      <motion.div
+        variants={staggerContainer}
+        initial="hidden"
+        animate="visible"
+        className="space-y-3"
+      >
+        <motion.button
+          variants={editorialItem}
+          type="button"
+          whileTap={TACTILE_TAP}
+          onClick={() => onNavigate('/pengaturan')}
+          aria-label="Pengaturan model dan API Key"
+          className="w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent-emerald-ink)] shrink-0">
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Siap</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 min-w-0 text-[var(--text-secondary)]">
+            <span className="font-mono font-medium text-[var(--text-primary)] truncate">
+              {settings.selectedModel}
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          </span>
+        </motion.button>
+
+        <motion.section
+          variants={editorialItem}
+          aria-label="Alat Utama"
+          className="grid grid-cols-1 gap-2.5"
+        >
+          {dockedFeatures.map((feat, idx) => {
+            const isPrimary = idx === 0;
+            return (
+              <motion.button
+                key={feat.path}
+                type="button"
+                whileHover={CARD_HOVER}
+                whileTap={TACTILE_TAP}
+                onClick={() => handleOpenFeature(feat.path, feat.path.slice(1))}
+                className={cn(
+                  'w-full min-h-[72px] text-left rounded-2xl border p-3.5 flex items-center gap-3.5 transition-colors cursor-pointer',
+                  isPrimary
+                    ? 'border-[var(--accent-emerald)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] hover:bg-[var(--bg-elevated)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]'
+                )}
+              >
+                <div
+                  className={cn(
+                    'flex h-11 w-11 shrink-0 items-center justify-center rounded-xl',
+                    isPrimary
+                      ? 'bg-[var(--accent-emerald)] text-[var(--accent-emerald-on)]'
+                      : 'border border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--accent-emerald-ink)]'
+                  )}
+                >
+                  <feat.Icon className="h-5 w-5" aria-hidden="true" />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-[var(--text-primary)] leading-snug truncate">
+                    {feat.title}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--text-secondary)] leading-snug line-clamp-2">
+                    {feat.compactHint}
+                  </p>
+                </div>
+
+                <ArrowRight
+                  className={cn(
+                    'h-4 w-4 shrink-0',
+                    isPrimary
+                      ? 'text-[var(--accent-emerald-ink)]'
+                      : 'text-[var(--text-secondary)]'
+                  )}
+                  aria-hidden="true"
+                />
+              </motion.button>
+            );
+          })}
+        </motion.section>
+      </motion.div>
+    );
+  }
 
   const hostHeadline =
     host === 'excel'
@@ -282,8 +386,17 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
               onClick={() => onNavigate('/pengaturan')}
               className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
             >
-              <Download className="h-3.5 w-3.5 text-[var(--accent-emerald-ink)]" />
-              <span>Pasang di Office</span>
+              {isOfficeDocked ? (
+                <>
+                  <Settings className="h-3.5 w-3.5 text-[var(--accent-emerald-ink)]" />
+                  <span>Pengaturan</span>
+                </>
+              ) : (
+                <>
+                  <Download className="h-3.5 w-3.5 text-[var(--accent-emerald-ink)]" />
+                  <span>Pasang di Office</span>
+                </>
+              )}
             </motion.button>
           </div>
         </div>
@@ -438,32 +551,34 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
         </div>
       </motion.section>
 
-      {/* Office 365 Installer Promo Bar */}
-      <motion.section
-        variants={editorialItem}
-        className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-      >
-        <div className="space-y-1 min-w-0">
-          <p className="text-sm font-bold text-[var(--text-primary)]">
-            Ingin Sekawan DocMate muncul langsung di ribbon MS Word &amp; Excel?
-          </p>
-          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-            Unduh berkas manifest dan installer Windows satu-klik tanpa hak admin di halaman Pengaturan.
-          </p>
-        </div>
-        <motion.button
-          type="button"
-          whileTap={TACTILE_TAP}
-          onClick={() => {
-            trackEvent('cta_click', 'home_office_installer', '/');
-            onNavigate('/pengaturan');
-          }}
-          className="min-h-[44px] shrink-0 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+      {/* Office 365 Installer Promo Bar (only shown in standalone Web Studio) */}
+      {!isOfficeDocked && (
+        <motion.section
+          variants={editorialItem}
+          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
         >
-          <Download className="h-4 w-4 text-[var(--accent-emerald-ink)]" />
-          <span>Paket Office 365</span>
-        </motion.button>
-      </motion.section>
+          <div className="space-y-1 min-w-0">
+            <p className="text-sm font-bold text-[var(--text-primary)]">
+              Ingin Sekawan DocMate muncul langsung di ribbon MS Word &amp; Excel?
+            </p>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              Unduh berkas manifest dan installer Windows satu-klik tanpa hak admin di halaman Pengaturan.
+            </p>
+          </div>
+          <motion.button
+            type="button"
+            whileTap={TACTILE_TAP}
+            onClick={() => {
+              trackEvent('cta_click', 'home_office_installer', '/');
+              onNavigate('/pengaturan');
+            }}
+            className="min-h-[44px] shrink-0 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+          >
+            <Download className="h-4 w-4 text-[var(--accent-emerald-ink)]" />
+            <span>Paket Office 365</span>
+          </motion.button>
+        </motion.section>
+      )}
     </motion.div>
   );
 }
