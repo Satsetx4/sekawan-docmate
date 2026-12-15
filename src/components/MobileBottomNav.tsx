@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Camera,
   Clock,
+  FileCheck2,
   FileSignature,
   Grid2x2,
   Home,
@@ -26,6 +27,7 @@ const FEATURE_ICONS: Record<string, typeof FileSignature> = {
   '/surat': FileSignature,
   '/scan': Camera,
   '/parafrase': Sparkles,
+  '/rapikan': FileCheck2,
   '/excel': Table2,
   '/chat': MessageSquareText,
 };

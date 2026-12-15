@@ -5,6 +5,7 @@ export type AppRoute =
   | '/surat'
   | '/scan'
   | '/parafrase'
+  | '/rapikan'
   | '/excel'
   | '/chat'
   | '/riwayat'
@@ -31,7 +32,7 @@ export const APP_ROUTES: Record<AppRoute, RouteMeta> = {
     path: '/surat',
     title: 'Buat Surat Rapi',
     shortTitle: 'Buat Surat',
-    subtitle: 'Susun surat resmi, lamaran, izin, atau personal langsung ke .docx atau Word.',
+    subtitle: 'Susun surat resmi, lamaran, izin, pernyataan, atau kuasa ke .docx atau Word.',
     breadcrumbParent: 'Fitur Dokumen',
     recommendedHosts: ['word', 'web'],
   },
@@ -48,6 +49,14 @@ export const APP_ROUTES: Record<AppRoute, RouteMeta> = {
     title: 'Parafrase & Humanizer',
     shortTitle: 'Parafrase',
     subtitle: 'Haluskan bahasa akademis dan formal tanpa terdengar kaku seperti robot.',
+    breadcrumbParent: 'Fitur Dokumen',
+    recommendedHosts: ['word', 'web'],
+  },
+  '/rapikan': {
+    path: '/rapikan',
+    title: 'Rapikan Format Dokumen',
+    shortTitle: 'Rapikan Format',
+    subtitle: 'Atur margin A4, huruf, spasi, BAB, dan Daftar Pustaka secara instan tanpa kuota AI.',
     breadcrumbParent: 'Fitur Dokumen',
     recommendedHosts: ['word', 'web'],
   },
@@ -89,6 +98,7 @@ export const FEATURE_ROUTES: AppRoute[] = [
   '/surat',
   '/scan',
   '/parafrase',
+  '/rapikan',
   '/excel',
   '/chat',
 ];

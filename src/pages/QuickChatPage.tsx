@@ -27,6 +27,7 @@ import {
 } from '@/lib/safeStorage';
 import { FeatureMetaNav } from '@/components/FeatureMetaNav';
 import { ToastBanner, type BannerFeedback } from '@/components/ToastBanner';
+import { buildAiErrorFeedback } from '@/components/quotaFeedback';
 import type { SharedPageProps } from './pageTypes';
 
 const QUICK_CHIPS = [
@@ -58,7 +59,12 @@ interface QuickChatDraft {
   replyText: string;
 }
 
-export function QuickChatPage({ host, settings, onNavigate }: SharedPageProps) {
+export function QuickChatPage({
+  host,
+  settings,
+  onUpdateSettings,
+  onNavigate,
+}: SharedPageProps) {
   const initialDraft = useMemo(() => getDraft<QuickChatDraft>('quick-chat'), []);
 
   const [contextText, setContextText] = useState(initialDraft?.contextText || '');
@@ -118,13 +124,15 @@ export function QuickChatPage({ host, settings, onNavigate }: SharedPageProps) {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSubmit = async (overrideModel?: string) => {
     if (!prompt.trim()) return;
     setFeedback(null);
     setLoading(true);
     try {
-      const res = await quickChatAssist(prompt, contextText, settings);
+      const effectiveSettings = overrideModel
+        ? { ...settings, selectedModel: overrideModel }
+        : settings;
+      const res = await quickChatAssist(prompt, contextText, effectiveSettings);
       setReplyText(res.reply);
       addHistoryItem({
         feature: 'quick-chat',
@@ -134,18 +142,32 @@ export function QuickChatPage({ host, settings, onNavigate }: SharedPageProps) {
         metadata: { modelUsed: res.modelUsed },
       });
       trackEvent('feature_run', 'quick_chat', '/chat');
+      const baseMsg = `Selesai diproses dengan ${res.modelUsed}.`;
       setFeedback({
         tone: 'success',
-        message: `Selesai diproses dengan ${res.modelUsed}.`,
+        message: res.fallbackNotice
+          ? `${baseMsg} (${res.fallbackNotice})`
+          : baseMsg,
       });
     } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof Error ? err.message : 'Gagal memproses permintaan.',
-      });
+      setFeedback(
+        buildAiErrorFeedback(err, {
+          settings,
+          onUpdateSettings,
+          onRetryWithModel: (nextModel) => {
+            void executeSubmit(nextModel);
+          },
+          fallbackMessage: 'Gagal memproses permintaan.',
+        })
+      );
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeSubmit();
   };
 
   const handleInsertWord = async () => {

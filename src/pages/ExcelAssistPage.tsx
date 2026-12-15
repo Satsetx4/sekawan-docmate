@@ -40,6 +40,7 @@ import {
 import { ConfirmModal } from '@/components/ConfirmModal';
 import { FeatureMetaNav } from '@/components/FeatureMetaNav';
 import { ToastBanner, type BannerFeedback } from '@/components/ToastBanner';
+import { buildAiErrorFeedback } from '@/components/quotaFeedback';
 import type { SharedPageProps } from './pageTypes';
 
 type ExcelTab = 'formula' | 'batch';
@@ -70,7 +71,12 @@ interface ExcelBatchDraft {
   batchResult: ExcelBatchResult | null;
 }
 
-export function ExcelAssistPage({ host, settings, onNavigate }: SharedPageProps) {
+export function ExcelAssistPage({
+  host,
+  settings,
+  onUpdateSettings,
+  onNavigate,
+}: SharedPageProps) {
   const formulaDraft = useMemo(
     () => getDraft<ExcelFormulaDraft>('excel-formula'),
     []
@@ -201,19 +207,21 @@ export function ExcelAssistPage({ host, settings, onNavigate }: SharedPageProps)
       : formulaResult.formulaEn || convertFormulaDelimiter(formulaResult.formulaId, ',');
   }, [formulaResult, delimiter]);
 
-  const handleGenerateFormula = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeGenerateFormula = async (overrideModel?: string) => {
     if (!goal.trim()) return;
     setFeedback(null);
     setLoadingFormula(true);
     try {
+      const effectiveSettings = overrideModel
+        ? { ...settings, selectedModel: overrideModel }
+        : settings;
       const res = await generateExcelFormula(
         {
           goal,
           rangeContext,
           preferredDelimiter: delimiter,
         },
-        settings
+        effectiveSettings
       );
       setFormulaResult(res);
       addHistoryItem({
@@ -227,18 +235,32 @@ export function ExcelAssistPage({ host, settings, onNavigate }: SharedPageProps)
         },
       });
       trackEvent('feature_run', 'excel_formula', '/excel');
+      const baseMsg = `Rumus berhasil dibuat (${res.modelUsed}). Pilih pemisah ; atau , sesuai Excel Anda.`;
       setFeedback({
         tone: 'success',
-        message: `Rumus berhasil dibuat (${res.modelUsed}). Pilih pemisah ; atau , sesuai Excel Anda.`,
+        message: res.fallbackNotice
+          ? `${baseMsg} (${res.fallbackNotice})`
+          : baseMsg,
       });
     } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof Error ? err.message : 'Gagal menyusun rumus Excel.',
-      });
+      setFeedback(
+        buildAiErrorFeedback(err, {
+          settings,
+          onUpdateSettings,
+          onRetryWithModel: (nextModel) => {
+            void executeGenerateFormula(nextModel);
+          },
+          fallbackMessage: 'Gagal menyusun rumus Excel.',
+        })
+      );
     } finally {
       setLoadingFormula(false);
     }
+  };
+
+  const handleGenerateFormula = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeGenerateFormula();
   };
 
   const handleInsertFormulaToExcel = async () => {
@@ -270,8 +292,7 @@ export function ExcelAssistPage({ host, settings, onNavigate }: SharedPageProps)
     return manualRowsText.split(/\r?\n/);
   }, [manualRowsText]);
 
-  const handleRunBatch = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeRunBatch = async (overrideModel?: string) => {
     if (parsedInputRows.length === 0) {
       setFeedback({
         tone: 'warning',
@@ -283,13 +304,16 @@ export function ExcelAssistPage({ host, settings, onNavigate }: SharedPageProps)
     setFeedback(null);
     setLoadingBatch(true);
     try {
+      const effectiveSettings = overrideModel
+        ? { ...settings, selectedModel: overrideModel }
+        : settings;
       const res = await processExcelBatch(
         {
           instruction: batchInstruction,
           rows: parsedInputRows,
           headerName: rangeContext?.headers?.[0],
         },
-        settings
+        effectiveSettings
       );
       setBatchResult(res);
       addHistoryItem({
@@ -306,18 +330,32 @@ export function ExcelAssistPage({ host, settings, onNavigate }: SharedPageProps)
         metadata: { modelUsed: res.modelUsed },
       });
       trackEvent('feature_run', 'excel_batch', '/excel');
+      const baseMsg = `${res.summary} (${res.modelUsed})`;
       setFeedback({
         tone: 'success',
-        message: `${res.summary} (${res.modelUsed})`,
+        message: res.fallbackNotice
+          ? `${baseMsg} (${res.fallbackNotice})`
+          : baseMsg,
       });
     } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof Error ? err.message : 'Gagal mengolah data massal.',
-      });
+      setFeedback(
+        buildAiErrorFeedback(err, {
+          settings,
+          onUpdateSettings,
+          onRetryWithModel: (nextModel) => {
+            void executeRunBatch(nextModel);
+          },
+          fallbackMessage: 'Gagal mengolah data massal.',
+        })
+      );
     } finally {
       setLoadingBatch(false);
     }
+  };
+
+  const handleRunBatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeRunBatch();
   };
 
   const handleWriteBatchToExcel = async () => {

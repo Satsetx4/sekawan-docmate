@@ -3,6 +3,7 @@ import {
   Camera,
   CheckCircle2,
   Clock,
+  FileCheck2,
   FileSignature,
   Home,
   KeyRound,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { EDITORIAL_SPRING, TACTILE_TAP } from '@/lib/motion';
+import { APP_RELEASE_TAG } from '@/lib/version';
 import { APP_ROUTES, type AppRoute } from './navConfig';
 import { BrandMark } from './BrandMark';
 
@@ -34,6 +36,7 @@ const NAV_GROUPS: { heading: string; items: { path: AppRoute; Icon: typeof Home 
       { path: '/surat', Icon: FileSignature },
       { path: '/scan', Icon: Camera },
       { path: '/parafrase', Icon: Sparkles },
+      { path: '/rapikan', Icon: FileCheck2 },
       { path: '/excel', Icon: Table2 },
       { path: '/chat', Icon: MessageSquareText },
     ],
@@ -58,16 +61,21 @@ export function DesktopSidebar({
       aria-label="Navigasi Studio Desktop"
       className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] min-h-dvh sticky top-0 h-dvh"
     >
-      <div className="flex items-center gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
-        <BrandMark className="h-9 w-9" />
-        <div className="min-w-0">
-          <p className="font-editorial text-base font-bold leading-tight text-[var(--text-primary)] truncate">
-            Sekawan DocMate
-          </p>
-          <p className="text-[11px] text-[var(--text-secondary)] truncate">
-            Meja Editor Editorial
-          </p>
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <BrandMark className="h-9 w-9" />
+          <div className="min-w-0">
+            <p className="font-editorial text-base font-bold leading-tight text-[var(--text-primary)] truncate">
+              Sekawan DocMate
+            </p>
+            <p className="text-[11px] text-[var(--text-secondary)] truncate">
+              Meja Editor Editorial
+            </p>
+          </div>
         </div>
+        <span className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)]">
+          {APP_RELEASE_TAG}
+        </span>
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">

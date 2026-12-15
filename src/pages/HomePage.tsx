@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock,
   Download,
+  FileCheck2,
   FileSignature,
   FileSpreadsheet,
   FileText,
@@ -16,6 +17,7 @@ import {
   Settings,
   Sparkles,
   Table2,
+  Terminal,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { CARD_HOVER, editorialItem, staggerContainer, TACTILE_TAP } from '@/lib/motion';
@@ -39,7 +41,7 @@ const ALL_FEATURES: FeatureItem[] = [
     title: 'Buat Surat Rapi',
     tag: 'Dokumen & .docx',
     description:
-      'Lamaran kerja, surat izin, undangan, atau kuasa tanpa repot atur margin. Langsung siap unduh .docx atau masuk ke MS Word.',
+      'Lamaran kerja, surat izin, pernyataan, undangan, atau kuasa tanpa repot atur margin. Langsung siap unduh .docx atau masuk ke MS Word.',
     compactHint: 'Susun surat resmi & sisipkan langsung ke dokumen',
     Icon: FileSignature,
     hosts: ['word', 'web'],
@@ -62,6 +64,16 @@ const ALL_FEATURES: FeatureItem[] = [
       'Haluskan kalimat kaku agar mengalir alami sesuai EYD atau gaya akademis, lengkap dengan perbandingan Sebelum & Sesudah.',
     compactHint: 'Haluskan teks terblok + Track Changes otomatis',
     Icon: Sparkles,
+    hosts: ['word', 'web'],
+  },
+  {
+    path: '/rapikan',
+    title: 'Rapikan Format Dokumen',
+    tag: '0 Kuota AI / A4',
+    description:
+      'Atur margin 4-4-3-3, font, spasi, page break tiap BAB, dan hanging indent Daftar Pustaka secara instan tanpa kuota AI.',
+    compactHint: 'Atur margin A4, spasi, BAB & Pustaka instan',
+    Icon: FileCheck2,
     hosts: ['word', 'web'],
   },
   {
@@ -91,22 +103,28 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
   const historyItems = useMemo(() => getHistory(), []);
 
   const orderedFeatures = useMemo(() => {
+    const byPath = Object.fromEntries(
+      ALL_FEATURES.map((f) => [f.path, f])
+    ) as Record<AppRoute, FeatureItem>;
+
     if (host === 'excel') {
       return [
-        ALL_FEATURES[3], // excel
-        ALL_FEATURES[1], // scan
-        ALL_FEATURES[4], // chat
-        ALL_FEATURES[0], // surat
-        ALL_FEATURES[2], // parafrase
+        byPath['/excel'],
+        byPath['/scan'],
+        byPath['/chat'],
+        byPath['/surat'],
+        byPath['/parafrase'],
+        byPath['/rapikan'],
       ];
     }
     if (host === 'word') {
       return [
-        ALL_FEATURES[2], // parafrase
-        ALL_FEATURES[0], // surat
-        ALL_FEATURES[1], // scan
-        ALL_FEATURES[4], // chat
-        ALL_FEATURES[3], // excel
+        byPath['/parafrase'],
+        byPath['/rapikan'],
+        byPath['/surat'],
+        byPath['/scan'],
+        byPath['/chat'],
+        byPath['/excel'],
       ];
     }
     return ALL_FEATURES;
@@ -126,6 +144,16 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
   const handleOpenFeature = (path: AppRoute, label: string) => {
     trackEvent('cta_click', `home_open_${label}`, '/');
     onNavigate(path);
+  };
+
+  const handleGoToOfficeInstall = () => {
+    trackEvent('cta_click', 'home_goto_office_install', '/');
+    onNavigate('/pengaturan');
+    window.setTimeout(() => {
+      document
+        .getElementById('office-install')
+        ?.scrollIntoView({ behavior: 'smooth' });
+    }, 120);
   };
 
   // Mode Fokus Office: saat sudah ter-dock di Word/Excel dan API Key aktif,
@@ -227,7 +255,7 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
     host === 'excel'
       ? 'Panel MS Excel aktif. Anda bisa membaca sel terpilih, membuat rumus Indonesia (;), dan merapikan kolom massal.'
       : host === 'word'
-        ? 'Panel MS Word aktif. Blok teks di dokumen lalu parafrase dengan Track Changes atau sisipkan surat langsung.'
+        ? 'Panel MS Word aktif. Blok teks di dokumen lalu parafrase, rapikan format A4, atau sisipkan surat langsung.'
         : 'Gunakan langsung di browser sebagai Web Studio, atau pasang di MS Word & MS Excel 365 dalam hitungan menit.';
 
   return (
@@ -237,6 +265,118 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
       animate="visible"
       className="space-y-6"
     >
+      {/* Direct Office 365 Install Card (shown in Web Studio before API Key onboarding) */}
+      {!isOfficeDocked && (
+        <motion.section
+          variants={editorialItem}
+          aria-label="Pasang Langsung di Office 365"
+          className="rounded-2xl border border-[var(--accent-emerald)] bg-[var(--bg-surface)] p-4 sm:p-5 shadow-[var(--shadow-card)] flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+        >
+          <div className="space-y-1.5 min-w-0">
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-emerald)] bg-[var(--accent-emerald-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-emerald-ink)]">
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Pasang Langsung di MS Word &amp; Excel 365</span>
+            </div>
+            <h2 className="font-editorial text-lg sm:text-xl font-bold text-[var(--text-primary)]">
+              Ingin Sekawan DocMate langsung tampil di ribbon Office?
+            </h2>
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed max-w-2xl">
+              Hanya ingin pakai di MS Word &amp; Excel? Tidak perlu isi API Key di browser ini: unduh installer, pasang di Office, lalu isi API Key cukup 1x di dalam Word (otomatis berlaku juga di Excel).
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <a
+              href="/office/install-sekawan-docmate.bat"
+              download="install-sekawan-docmate.bat"
+              onClick={() =>
+                trackEvent('cta_click', 'home_direct_office_bat', '/')
+              }
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent-emerald)] px-4 py-2.5 text-xs font-semibold text-[var(--accent-emerald-on)] hover:bg-[var(--accent-emerald-hover)] transition-colors"
+            >
+              <Terminal className="h-4 w-4" />
+              <span>Unduh Installer Office (.bat)</span>
+            </a>
+
+            <motion.button
+              type="button"
+              whileTap={TACTILE_TAP}
+              onClick={handleGoToOfficeInstall}
+              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+            >
+              <span>Panduan 3 Langkah</span>
+              <ArrowRight className="h-3.5 w-3.5 text-[var(--accent-emerald-ink)]" />
+            </motion.button>
+          </div>
+        </motion.section>
+      )}
+
+      {/* Onboarding Checklist when API Key is empty (Fresh Start 0%) */}
+      {!hasApiKey && (
+        <motion.section
+          variants={editorialItem}
+          aria-label="Panduan Mulai Cepat"
+          className="rounded-2xl border border-[var(--accent-amber)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-card)]"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[var(--border-subtle)]">
+            <div>
+              <h3 className="font-editorial text-lg font-bold text-[var(--text-primary)]">
+                Mulai dalam 1 Menit (Kunci API Gratis Pribadi)
+              </h3>
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-0.5">
+                Semua fitur AI memakai kunci Gemini pribadi Anda di browser. Fitur Rapikan Format (A4) tetap bisa dipakai 100% tanpa API Key.
+              </p>
+            </div>
+            <motion.button
+              type="button"
+              whileTap={TACTILE_TAP}
+              onClick={() => onNavigate('/pengaturan')}
+              className="min-h-[44px] shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent-amber)] px-4 py-2 text-sm font-semibold text-[#181304] hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              <KeyRound className="h-4 w-4" />
+              <span>Isi Kunci di Pengaturan</span>
+            </motion.button>
+          </div>
+
+          <ol className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+            {[
+              {
+                num: '01',
+                title: 'Ambil kunci gratis',
+                desc: 'Buka Google AI Studio dari tombol panduan di Pengaturan dan buat API Key gratis.',
+              },
+              {
+                num: '02',
+                title: 'Tempel & uji model',
+                desc: 'Masukkan kunci lalu tekan Tes & Muat Model untuk memilih model cepat atau akurat.',
+              },
+              {
+                num: '03',
+                title: 'Langsung berkarya',
+                desc: 'Buat surat .docx, rapikan makalah A4, scan catatan tulisan tangan, parafrase, atau rumus Excel.',
+              },
+            ].map((step) => (
+              <li
+                key={step.num}
+                className="flex items-start gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5"
+              >
+                <span className="font-mono text-xs font-bold text-[var(--accent-amber-ink)] bg-[var(--accent-amber-soft)] rounded-md px-2 py-1 shrink-0">
+                  {step.num}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">
+                    {step.title}
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                    {step.desc}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </motion.section>
+      )}
+
       {/* Asymmetric Editorial Hero Workbench */}
       <motion.section
         variants={editorialItem}
@@ -284,30 +424,15 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
               <ArrowRight className="h-4 w-4" />
             </motion.button>
 
-            {!hasApiKey ? (
-              <motion.button
-                type="button"
-                whileTap={TACTILE_TAP}
-                onClick={() => {
-                  trackEvent('cta_click', 'home_setup_apikey', '/');
-                  onNavigate('/pengaturan');
-                }}
-                className="min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--accent-amber)] bg-[var(--accent-amber-soft)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-amber-ink)] hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                <KeyRound className="h-4 w-4" />
-                <span>Pasang Kunci API Gratis</span>
-              </motion.button>
-            ) : (
-              <motion.button
-                type="button"
-                whileTap={TACTILE_TAP}
-                onClick={() => handleOpenFeature('/scan', 'scan')}
-                className="min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
-              >
-                <Camera className="h-4 w-4 text-[var(--accent-emerald-ink)]" />
-                <span>Scan Foto / Ctrl+V</span>
-              </motion.button>
-            )}
+            <motion.button
+              type="button"
+              whileTap={TACTILE_TAP}
+              onClick={() => handleOpenFeature('/rapikan', 'rapikan')}
+              className="min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
+            >
+              <FileCheck2 className="h-4 w-4 text-[var(--accent-emerald-ink)]" />
+              <span>Rapikan Format (0 Kuota AI)</span>
+            </motion.button>
           </div>
         </div>
 
@@ -383,7 +508,11 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
             <motion.button
               type="button"
               whileTap={TACTILE_TAP}
-              onClick={() => onNavigate('/pengaturan')}
+              onClick={
+                isOfficeDocked
+                  ? () => onNavigate('/pengaturan')
+                  : handleGoToOfficeInstall
+              }
               className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
             >
               {isOfficeDocked ? (
@@ -401,72 +530,6 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
           </div>
         </div>
       </motion.section>
-
-      {/* Onboarding Checklist when API Key is empty (Fresh Start 0%) */}
-      {!hasApiKey && (
-        <motion.section
-          variants={editorialItem}
-          aria-label="Panduan Mulai Cepat"
-          className="rounded-2xl border border-[var(--accent-amber)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-card)]"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[var(--border-subtle)]">
-            <div>
-              <h3 className="font-editorial text-lg font-bold text-[var(--text-primary)]">
-                Mulai dalam 1 Menit (Kunci API Gratis Pribadi)
-              </h3>
-              <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-0.5">
-                Semua dokumen diproses langsung menggunakan kunci Gemini pribadi Anda. Aman di browser, tanpa biaya langganan.
-              </p>
-            </div>
-            <motion.button
-              type="button"
-              whileTap={TACTILE_TAP}
-              onClick={() => onNavigate('/pengaturan')}
-              className="min-h-[44px] shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent-amber)] px-4 py-2 text-sm font-semibold text-[#181304] hover:opacity-90 transition-opacity cursor-pointer"
-            >
-              <KeyRound className="h-4 w-4" />
-              <span>Isi Kunci di Pengaturan</span>
-            </motion.button>
-          </div>
-
-          <ol className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
-            {[
-              {
-                num: '01',
-                title: 'Ambil kunci gratis',
-                desc: 'Buka Google AI Studio dari tombol panduan di Pengaturan dan buat API Key gratis.',
-              },
-              {
-                num: '02',
-                title: 'Tempel & uji model',
-                desc: 'Masukkan kunci lalu tekan Tes & Muat Model untuk memilih model cepat atau akurat.',
-              },
-              {
-                num: '03',
-                title: 'Langsung berkarya',
-                desc: 'Buat surat .docx, scan catatan tulisan tangan, parafrase, atau rumus Excel.',
-              },
-            ].map((step) => (
-              <li
-                key={step.num}
-                className="flex items-start gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-3.5"
-              >
-                <span className="font-mono text-xs font-bold text-[var(--accent-amber-ink)] bg-[var(--accent-amber-soft)] rounded-md px-2 py-1 shrink-0">
-                  {step.num}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[var(--text-primary)]">
-                    {step.title}
-                  </p>
-                  <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
-                    {step.desc}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </motion.section>
-      )}
 
       {/* Asymmetric Feature Workbench */}
       <motion.section variants={editorialItem} className="space-y-3">
@@ -550,35 +613,6 @@ export function HomePage({ host, settings, onNavigate }: SharedPageProps) {
           </div>
         </div>
       </motion.section>
-
-      {/* Office 365 Installer Promo Bar (only shown in standalone Web Studio) */}
-      {!isOfficeDocked && (
-        <motion.section
-          variants={editorialItem}
-          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-        >
-          <div className="space-y-1 min-w-0">
-            <p className="text-sm font-bold text-[var(--text-primary)]">
-              Ingin Sekawan DocMate muncul langsung di ribbon MS Word &amp; Excel?
-            </p>
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              Unduh berkas manifest dan installer Windows satu-klik tanpa hak admin di halaman Pengaturan.
-            </p>
-          </div>
-          <motion.button
-            type="button"
-            whileTap={TACTILE_TAP}
-            onClick={() => {
-              trackEvent('cta_click', 'home_office_installer', '/');
-              onNavigate('/pengaturan');
-            }}
-            className="min-h-[44px] shrink-0 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors cursor-pointer"
-          >
-            <Download className="h-4 w-4 text-[var(--accent-emerald-ink)]" />
-            <span>Paket Office 365</span>
-          </motion.button>
-        </motion.section>
-      )}
     </motion.div>
   );
 }
