@@ -1,9 +1,17 @@
 import type {
+  DocumentFormatOptions,
+  DocumentFormatStats,
   ExcelRangeContext,
   ExcelWriteOptions,
   HostContext,
+  LetterInsertOptions,
   OfficeActionResult,
 } from '@/types/docmate';
+import {
+  buildFormattedLetterHtml,
+  classifyParagraphText,
+  isBibliographyHeading,
+} from '@/services/documentFormatter';
 
 function getOfficeGlobal(): typeof Office | undefined {
   if (typeof window === 'undefined') return undefined;
@@ -379,6 +387,324 @@ export async function insertDocumentToWord(
         err instanceof Error
           ? `Gagal menyisipkan dokumen ke Word: ${err.message}`
           : 'Gagal menyisipkan dokumen ke MS Word.',
+    };
+  }
+}
+
+const CM_TO_PT = 28.3465;
+
+export async function insertFormattedLetterToWord(
+  markdown: string,
+  options: LetterInsertOptions = {}
+): Promise<OfficeActionResult> {
+  const word = getWordGlobal();
+  if (!word || detectHostContext() !== 'word') {
+    return {
+      ok: false,
+      message:
+        'Tidak terhubung ke MS Word. Gunakan tombol Unduh .docx atau Salin Teks.',
+    };
+  }
+
+  try {
+    let tracked = false;
+    let htmlFailed = false;
+    const html = buildFormattedLetterHtml(markdown, options);
+
+    await word.run(async (context) => {
+      tracked = await tryEnableWordTrackChanges(context, options.useTrackChanges);
+
+      if (!options.preservePageMargins) {
+        try {
+          const firstSection = context.document.sections.getFirst();
+          const setup = firstSection.pageSetup;
+          setup.pageWidth = 595.3;
+          setup.pageHeight = 841.9;
+          setup.topMargin = 2.5 * CM_TO_PT;
+          setup.bottomMargin = 2.5 * CM_TO_PT;
+          setup.leftMargin = 3.0 * CM_TO_PT;
+          setup.rightMargin = 2.5 * CM_TO_PT;
+          await context.sync();
+        } catch {
+          // Graceful fallback if pageSetup is unsupported in this Word host
+        }
+      }
+
+      try {
+        const selection = context.document.getSelection();
+        selection.insertHtml(html, word.InsertLocation.replace);
+        await context.sync();
+      } catch {
+        htmlFailed = true;
+      }
+    });
+
+    if (htmlFailed) {
+      return insertDocumentToWord(markdown, options.useTrackChanges);
+    }
+
+    return {
+      ok: true,
+      usedTrackChanges: tracked,
+      message:
+        'Surat terformat rapi (A4, tanda titik dua lurus, tanda tangan siap) berhasil disisipkan ke MS Word.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? `Gagal menyisipkan surat ke Word: ${err.message}`
+          : 'Gagal menyisipkan surat ke MS Word.',
+    };
+  }
+}
+
+export async function readWordDocumentText(
+  scope: 'document' | 'selection'
+): Promise<{ ok: boolean; text: string; message: string }> {
+  if (scope === 'selection') {
+    return getWordSelection();
+  }
+
+  const word = getWordGlobal();
+  if (!word || detectHostContext() !== 'word') {
+    return {
+      ok: false,
+      text: '',
+      message:
+        'Mode Web Studio aktif. Unggah file .docx atau tempel naskah langsung ke panel perapian.',
+    };
+  }
+
+  try {
+    let fullText = '';
+    let paraCount = 0;
+    await word.run(async (context) => {
+      const paragraphs = context.document.body.paragraphs;
+      paragraphs.load('items/text');
+      await context.sync();
+      const lines = paragraphs.items.map((p) => p.text || '');
+      paraCount = lines.filter((l) => l.trim().length > 0).length;
+      fullText = lines.join('\n').trim();
+    });
+
+    if (!fullText) {
+      return {
+        ok: false,
+        text: '',
+        message: 'Dokumen Word masih kosong.',
+      };
+    }
+
+    return {
+      ok: true,
+      text: fullText,
+      message: `Berhasil membaca ${paraCount} paragraf dari dokumen MS Word.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      text: '',
+      message:
+        err instanceof Error
+          ? `Gagal membaca dokumen Word: ${err.message}`
+          : 'Gagal membaca isi dokumen MS Word.',
+    };
+  }
+}
+
+export async function formatWordDocumentInPlace(
+  options: DocumentFormatOptions,
+  scope: 'document' | 'selection'
+): Promise<OfficeActionResult & { stats?: DocumentFormatStats }> {
+  const word = getWordGlobal();
+  if (!word || detectHostContext() !== 'word') {
+    return {
+      ok: false,
+      message:
+        'Tidak terhubung ke MS Word. Gunakan tombol Unduh .docx Rapi untuk menyimpan hasilnya.',
+    };
+  }
+
+  try {
+    const stats: DocumentFormatStats = {
+      totalParagraphs: 0,
+      babCount: 0,
+      subBabCount: 0,
+      bibliographyCount: 0,
+      blankLinesRemoved: 0,
+    };
+
+    await word.run(async (context) => {
+      // 1. Apply A4 page & margins on sections
+      try {
+        const sections = context.document.sections;
+        sections.load('items');
+        await context.sync();
+        for (const section of sections.items) {
+          const setup = section.pageSetup;
+          setup.pageWidth = 595.3;
+          setup.pageHeight = 841.9;
+          setup.topMargin = options.margins.top * CM_TO_PT;
+          setup.bottomMargin = options.margins.bottom * CM_TO_PT;
+          setup.leftMargin = options.margins.left * CM_TO_PT;
+          setup.rightMargin = options.margins.right * CM_TO_PT;
+        }
+        await context.sync();
+      } catch {
+        // Fallback if host restricts pageSetup edits
+      }
+
+      // 2. Load target paragraphs in scope
+      const targetCollection =
+        scope === 'selection'
+          ? context.document.getSelection().paragraphs
+          : context.document.body.paragraphs;
+
+      targetCollection.load('items/text,items/tableNestingLevel');
+      await context.sync();
+
+      const items = targetCollection.items;
+      const BATCH_SIZE = 60;
+      let inBibliography = false;
+      let seenFirstBab = false;
+      let previousWasBlank = false;
+      let preservedSpecialItems = 0;
+
+      for (let start = 0; start < items.length; start += BATCH_SIZE) {
+        const batch = items.slice(start, start + BATCH_SIZE);
+
+        // Load inlinePictures to never delete image containers
+        for (const p of batch) {
+          p.inlinePictures.load('items');
+        }
+        await context.sync();
+
+        for (let idx = 0; idx < batch.length; idx += 1) {
+          const p = batch[idx];
+          const globalIdx = start + idx;
+          const hasImage = p.inlinePictures.items.length > 0;
+          const inTable = (p.tableNestingLevel || 0) > 0;
+          const trimmed = (p.text || '').trim();
+
+          if (hasImage || inTable) {
+            preservedSpecialItems += 1;
+            previousWasBlank = false;
+            if (inTable) {
+              p.font.name = options.font;
+            }
+            continue;
+          }
+
+          if (!trimmed) {
+            if (options.removeExtraBlankLines && (previousWasBlank || globalIdx === 0)) {
+              p.delete();
+              stats.blankLinesRemoved += 1;
+            } else {
+              previousWasBlank = true;
+            }
+            continue;
+          }
+
+          previousWasBlank = false;
+          stats.totalParagraphs += 1;
+
+          // Base typography & line spacing
+          p.font.name = options.font;
+          p.font.size = options.fontSizePt;
+          p.lineSpacing = options.fontSizePt * options.lineSpacing;
+
+          if (isBibliographyHeading(trimmed)) {
+            inBibliography = true;
+            stats.babCount += 1;
+            p.alignment = word.Alignment.centered;
+            p.font.bold = true;
+            p.firstLineIndent = 0;
+            p.leftIndent = 0;
+            p.spaceBefore = 0;
+            p.spaceAfter = 12;
+            if (options.pageBreakBeforeBab && seenFirstBab && globalIdx > 0) {
+              p.insertBreak(word.BreakType.page, word.InsertLocation.before);
+            }
+            seenFirstBab = true;
+            continue;
+          }
+
+          const kind = classifyParagraphText(trimmed, inBibliography);
+
+          if (kind === 'bab') {
+            inBibliography = false;
+            stats.babCount += 1;
+            p.alignment = word.Alignment.centered;
+            p.font.bold = true;
+            p.firstLineIndent = 0;
+            p.leftIndent = 0;
+            p.spaceBefore = 0;
+            p.spaceAfter = 12;
+            if (options.pageBreakBeforeBab && seenFirstBab && globalIdx > 0) {
+              p.insertBreak(word.BreakType.page, word.InsertLocation.before);
+            }
+            seenFirstBab = true;
+          } else if (kind === 'subbab') {
+            stats.subBabCount += 1;
+            p.alignment = word.Alignment.left;
+            p.font.bold = true;
+            p.firstLineIndent = 0;
+            p.leftIndent = 0;
+            p.spaceBefore = 10;
+            p.spaceAfter = 4;
+          } else if (kind === 'bibliography-item') {
+            stats.bibliographyCount += 1;
+            p.alignment = options.justifyBody
+              ? word.Alignment.justified
+              : word.Alignment.left;
+            p.font.bold = false;
+            p.spaceBefore = 0;
+            p.spaceAfter = 6;
+            if (options.hangingIndentBibliography) {
+              p.leftIndent = 1.27 * CM_TO_PT;
+              p.firstLineIndent = -1.27 * CM_TO_PT;
+            } else {
+              p.leftIndent = 0;
+              p.firstLineIndent = 0;
+            }
+          } else if (kind === 'colon-pair' || kind === 'list-item') {
+            p.alignment = word.Alignment.left;
+            p.firstLineIndent = 0;
+            p.spaceBefore = 0;
+            p.spaceAfter = 4;
+          } else {
+            p.alignment = options.justifyBody
+              ? word.Alignment.justified
+              : word.Alignment.left;
+            p.leftIndent = 0;
+            p.firstLineIndent = options.firstLineIndentCm * CM_TO_PT;
+            p.spaceBefore = 0;
+            p.spaceAfter = 6;
+          }
+        }
+
+        await context.sync();
+      }
+
+      if (preservedSpecialItems > 0) {
+        stats.preservedTablesOrImagesNote = `${preservedSpecialItems} elemen tabel/gambar tetap dijaga utuh.`;
+      }
+    });
+
+    return {
+      ok: true,
+      stats,
+      message: `Selesai merapikan ${stats.totalParagraphs} paragraf (${stats.babCount} BAB/bagian, ${stats.blankLinesRemoved} baris kosong dihapus).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? `Gagal merapikan dokumen Word: ${err.message}`
+          : 'Gagal merapikan format di MS Word.',
     };
   }
 }

@@ -6,11 +6,11 @@
   xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
   xsi:type="TaskPaneApp">
   <Id>7c9e6679-7425-40de-944b-e07fc1f90ae7</Id>
-  <Version>1.0.0.0</Version>
+  <Version>1.1.0.0</Version>
   <ProviderName>Sekawan Digital</ProviderName>
   <DefaultLocale>id-ID</DefaultLocale>
   <DisplayName DefaultValue="Sekawan DocMate" />
-  <Description DefaultValue="Asisten AI Dokumen &amp; Spreadsheet untuk MS Word dan MS Excel — buat surat, pindai tulisan tangan, parafrase akademis, dan rumus Excel." />
+  <Description DefaultValue="Asisten AI &amp; Perapian Dokumen untuk MS Word dan MS Excel — buat surat terformat rapi, rapikan format skripsi/laporan (margin, font, spasi, BAB), pindai tulisan tangan, parafrase akademis, dan rumus Excel." />
   <IconUrl DefaultValue="https://sekawan-docmate.vercel.app/office/icon-32.png" />
   <HighResolutionIconUrl DefaultValue="https://sekawan-docmate.vercel.app/office/icon-80.png" />
   <SupportUrl DefaultValue="https://sekawan-docmate.vercel.app/pengaturan" />
