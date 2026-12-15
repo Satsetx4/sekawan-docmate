@@ -19,7 +19,7 @@ import { cn } from '@/lib/cn';
 import { TACTILE_TAP } from '@/lib/motion';
 import { generateLetter } from '@/services/geminiService';
 import { exportToDocx } from '@/services/documentExporter';
-import { insertDocumentToWord } from '@/services/officeBridge';
+import { insertFormattedLetterToWord } from '@/services/officeBridge';
 import {
   addHistoryItem,
   consumeReopenPayload,
@@ -29,12 +29,15 @@ import {
 } from '@/lib/safeStorage';
 import { FeatureMetaNav } from '@/components/FeatureMetaNav';
 import { ToastBanner, type BannerFeedback } from '@/components/ToastBanner';
+import { buildAiErrorFeedback } from '@/components/quotaFeedback';
 import type { SharedPageProps } from './pageTypes';
 
 const LETTER_CATEGORIES = [
   'Surat Lamaran Kerja',
   'Surat Izin / Cuti',
+  'Surat Pernyataan',
   'Surat Kuasa',
+  'Surat Tugas',
   'Surat Undangan Resmi',
   'Surat Keterangan Usaha',
   'Surat Permohonan',
@@ -53,9 +56,15 @@ interface LetterDraftState {
   previewContent: string;
   docxFont: DocxFont;
   docxSpacing: DocxSpacing;
+  preservePageMargins?: boolean;
 }
 
-export function LetterPage({ host, settings, onNavigate }: SharedPageProps) {
+export function LetterPage({
+  host,
+  settings,
+  onUpdateSettings,
+  onNavigate,
+}: SharedPageProps) {
   const [form, setForm] = useState<LetterRequest>(() => {
     const draft = getDraft<LetterDraftState>('letter');
     return (
@@ -92,6 +101,11 @@ export function LetterPage({ host, settings, onNavigate }: SharedPageProps) {
     return draft?.docxSpacing || settings.docxSpacing;
   });
 
+  const [preservePageMargins, setPreservePageMargins] = useState<boolean>(() => {
+    const draft = getDraft<LetterDraftState>('letter');
+    return draft?.preservePageMargins ?? false;
+  });
+
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const [feedback, setFeedback] = useState<BannerFeedback | null>(null);
@@ -115,21 +129,31 @@ export function LetterPage({ host, settings, onNavigate }: SharedPageProps) {
       previewContent,
       docxFont,
       docxSpacing,
+      preservePageMargins,
     });
-  }, [form, previewTitle, previewContent, docxFont, docxSpacing]);
+  }, [
+    form,
+    previewTitle,
+    previewContent,
+    docxFont,
+    docxSpacing,
+    preservePageMargins,
+  ]);
 
-  const handleGenerate = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeGenerate = async (overrideModel?: string) => {
     setFeedback(null);
     setLoading(true);
     try {
-      const result = await generateLetter(form, settings);
+      const effectiveSettings = overrideModel
+        ? { ...settings, selectedModel: overrideModel }
+        : settings;
+      const result = await generateLetter(form, effectiveSettings);
       setPreviewTitle(result.title);
       setPreviewContent(result.content);
       addHistoryItem({
         feature: 'letter',
         title: result.title || form.letterType,
-        inputPreview: `${form.recipient} - ${form.keyPoints.slice(0, 80)}`,
+        inputPreview: `${form.recipient?.trim() || form.letterType} - ${form.keyPoints.slice(0, 80)}`,
         outputText: result.content,
         metadata: {
           tone: form.tone,
@@ -138,24 +162,42 @@ export function LetterPage({ host, settings, onNavigate }: SharedPageProps) {
         },
       });
       trackEvent('feature_run', 'generate_letter', '/surat');
+      const baseMsg = `Surat berhasil disusun dengan ${result.modelUsed}. Silakan sunting langsung jika perlu.`;
       setFeedback({
         tone: 'success',
-        message: `Surat berhasil disusun dengan ${result.modelUsed}. Silakan sunting langsung jika perlu.`,
+        message: result.fallbackNotice
+          ? `${baseMsg} (${result.fallbackNotice})`
+          : baseMsg,
       });
     } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message:
-          err instanceof Error ? err.message : 'Gagal menyusun surat. Coba lagi.',
-      });
+      setFeedback(
+        buildAiErrorFeedback(err, {
+          settings,
+          onUpdateSettings,
+          onRetryWithModel: (nextModel) => {
+            void executeGenerate(nextModel);
+          },
+          fallbackMessage: 'Gagal menyusun surat. Coba lagi.',
+        })
+      );
     } finally {
       setLoading(false);
     }
   };
 
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeGenerate();
+  };
+
   const handleInsertToWord = async () => {
     if (!previewContent.trim()) return;
-    const res = await insertDocumentToWord(previewContent);
+    const res = await insertFormattedLetterToWord(previewContent, {
+      font: docxFont,
+      lineSpacing: docxSpacing,
+      preservePageMargins,
+      letterType: form.letterType,
+    });
     trackEvent('office_insert', 'letter_to_word', '/surat');
     setFeedback({
       tone: res.ok ? 'success' : 'warning',
@@ -172,7 +214,8 @@ export function LetterPage({ host, settings, onNavigate }: SharedPageProps) {
     } catch {
       setFeedback({
         tone: 'error',
-        message: 'Tidak dapat menyalin otomatis. Pilih teks di kotak pratinjau lalu tekan Ctrl+C.',
+        message:
+          'Tidak dapat menyalin otomatis. Pilih teks di kotak pratinjau lalu tekan Ctrl+C.',
       });
     }
   };
@@ -185,6 +228,8 @@ export function LetterPage({ host, settings, onNavigate }: SharedPageProps) {
         title: previewTitle || form.letterType,
         font: docxFont,
         lineSpacing: docxSpacing,
+        isLetter: true,
+        letterType: form.letterType,
       });
       trackEvent('export_file', 'letter_docx', '/surat');
       setFeedback({
@@ -253,15 +298,14 @@ export function LetterPage({ host, settings, onNavigate }: SharedPageProps) {
                 htmlFor="letter-recipient"
                 className="block text-xs font-semibold text-[var(--text-primary)]"
               >
-                Ditujukan Kepada
+                Ditujukan Kepada (opsional)
               </label>
               <input
                 id="letter-recipient"
                 type="text"
-                required
-                value={form.recipient}
+                value={form.recipient || ''}
                 onChange={(e) => setForm((f) => ({ ...f, recipient: e.target.value }))}
-                placeholder="Misal: HRD PT Maju Jaya"
+                placeholder="Kosongkan untuk Surat Pernyataan/Kuasa, atau isi misal: HRD PT Maju Jaya"
                 className="w-full min-h-[44px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
               />
             </div>
@@ -439,6 +483,18 @@ export function LetterPage({ host, settings, onNavigate }: SharedPageProps) {
             </div>
           </div>
 
+          <label className="min-h-[44px] flex items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={preservePageMargins}
+              onChange={(e) => setPreservePageMargins(e.target.checked)}
+              className="h-4 w-4 accent-[var(--accent-emerald)] shrink-0"
+            />
+            <span className="text-xs font-medium text-[var(--text-primary)]">
+              Pertahankan margin halaman aktif (jika tidak dicentang, otomatis atur A4 rapi saat disisipkan ke Word)
+            </span>
+          </label>
+
           {!previewContent && !loading ? (
             <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-inset)] p-6 text-center space-y-2">
               <FileText className="h-7 w-7 mx-auto text-[var(--text-secondary)]" />
@@ -446,7 +502,7 @@ export function LetterPage({ host, settings, onNavigate }: SharedPageProps) {
                 Belum ada draf surat
               </p>
               <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto leading-relaxed">
-                Isi penerima dan poin utama di panel sebelah, lalu tekan Susun Surat Sekarang. Hasilnya bisa Anda sunting langsung di sini sebelum diunduh.
+                Isi jenis surat dan poin utama di panel sebelah, lalu tekan Susun Surat Sekarang. Hasilnya bisa Anda sunting langsung di sini sebelum disisipkan atau diunduh.
               </p>
             </div>
           ) : (
@@ -519,7 +575,7 @@ export function LetterPage({ host, settings, onNavigate }: SharedPageProps) {
 
       <FeatureMetaNav
         currentPath="/surat"
-        related={['/parafrase', '/scan', '/chat']}
+        related={['/rapikan', '/parafrase', '/scan']}
         onNavigate={onNavigate}
       />
     </div>

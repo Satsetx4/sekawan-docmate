@@ -26,6 +26,8 @@ export interface DocMateSettings {
   formulaDelimiter: FormulaDelimiter;
   theme: ThemeMode;
   trackChangesDefault: boolean;
+  autoFallbackModel: boolean;
+  cachedModels?: GeminiModelInfo[];
 }
 
 export type LetterTone =
@@ -36,7 +38,7 @@ export type LetterTone =
 
 export interface LetterRequest {
   letterType: string;
-  recipient: string;
+  recipient?: string;
   sender?: string;
   subject?: string;
   keyPoints: string;
@@ -49,6 +51,15 @@ export interface LetterResult {
   title: string;
   content: string;
   modelUsed: string;
+  fallbackNotice?: string;
+}
+
+export interface LetterInsertOptions {
+  font?: DocxFont;
+  lineSpacing?: DocxSpacing;
+  preservePageMargins?: boolean;
+  letterType?: string;
+  useTrackChanges?: boolean;
 }
 
 export interface UploadedMediaItem {
@@ -75,6 +86,7 @@ export interface ConvertResult {
   tables: string[][][];
   uncertainCount: number;
   modelUsed: string;
+  fallbackNotice?: string;
 }
 
 export type ParaphraseStyle =
@@ -99,6 +111,7 @@ export interface ParaphraseResult {
   rewrittenText: string;
   changesSummary: string[];
   modelUsed: string;
+  fallbackNotice?: string;
 }
 
 export interface ExcelRangeContext {
@@ -123,6 +136,7 @@ export interface ExcelFormulaResult {
   explanation: string;
   exampleUsage?: string;
   modelUsed: string;
+  fallbackNotice?: string;
 }
 
 export interface ExcelBatchRequest {
@@ -135,11 +149,13 @@ export interface ExcelBatchResult {
   results: string[];
   summary: string;
   modelUsed: string;
+  fallbackNotice?: string;
 }
 
 export interface QuickChatResult {
   reply: string;
   modelUsed: string;
+  fallbackNotice?: string;
 }
 
 export type HistoryFeatureType =
@@ -148,7 +164,8 @@ export type HistoryFeatureType =
   | 'paraphrase'
   | 'excel-formula'
   | 'excel-batch'
-  | 'quick-chat';
+  | 'quick-chat'
+  | 'formatter';
 
 export interface HistoryItem {
   id: string;
@@ -184,14 +201,74 @@ export type DraftFeatureKey =
   | 'paraphrase'
   | 'excel-formula'
   | 'excel-batch'
-  | 'quick-chat';
+  | 'quick-chat'
+  | 'formatter';
+
+export type FormatterPresetId =
+  | 'academic-paper'
+  | 'activity-proposal'
+  | 'general-clean';
+
+export interface DocumentMarginCm {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+export interface DocumentFormatOptions {
+  preset: FormatterPresetId;
+  margins: DocumentMarginCm;
+  font: DocxFont;
+  fontSizePt: 11 | 12;
+  lineSpacing: 1.15 | 1.5 | 2;
+  justifyBody: boolean;
+  firstLineIndentCm: number;
+  pageBreakBeforeBab: boolean;
+  hangingIndentBibliography: boolean;
+  removeExtraBlankLines: boolean;
+}
+
+export interface DocumentFormatStats {
+  totalParagraphs: number;
+  babCount: number;
+  subBabCount: number;
+  bibliographyCount: number;
+  blankLinesRemoved: number;
+  preservedTablesOrImagesNote?: string;
+}
+
+export interface DocumentFormatResult {
+  formattedText: string;
+  stats: DocumentFormatStats;
+  usedAi: boolean;
+  modelUsed?: string;
+  fallbackNotice?: string;
+}
+
+export type QuotaErrorKind = 'rpm' | 'rpd' | 'quota';
+
+export interface QuotaErrorInfo {
+  kind: QuotaErrorKind;
+  failedModel: string;
+  suggestedFallbackModel?: string;
+  retryAfterSeconds?: number;
+  message: string;
+}
 
 export interface DocxExportOptions {
   filename?: string;
   title?: string;
   font?: DocxFont;
-  lineSpacing?: DocxSpacing;
+  lineSpacing?: DocxSpacing | 2;
   fontSizePt?: number;
+  margins?: DocumentMarginCm;
+  justifyBody?: boolean;
+  firstLineIndentCm?: number;
+  pageBreakBeforeBab?: boolean;
+  hangingIndentBibliography?: boolean;
+  isLetter?: boolean;
+  letterType?: string;
 }
 
 export interface ExcelWriteOptions {

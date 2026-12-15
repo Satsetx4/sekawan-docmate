@@ -45,6 +45,7 @@ import { ConfirmModal } from '@/components/ConfirmModal';
 import { FeatureMetaNav } from '@/components/FeatureMetaNav';
 import { ToastBanner, type BannerFeedback } from '@/components/ToastBanner';
 import { UncertainTextHighlighter } from '@/components/UncertainTextHighlighter';
+import { buildAiErrorFeedback } from '@/components/quotaFeedback';
 import type { SharedPageProps } from './pageTypes';
 
 interface ScanDraftState {
@@ -84,7 +85,12 @@ function fileToUploadedMedia(file: File): Promise<UploadedMediaItem> {
   });
 }
 
-export function ScanConvertPage({ host, settings, onNavigate }: SharedPageProps) {
+export function ScanConvertPage({
+  host,
+  settings,
+  onUpdateSettings,
+  onNavigate,
+}: SharedPageProps) {
   const initialDraft = useMemo(() => getDraft<ScanDraftState>('scan'), []);
   const defaultTarget: ConvertTarget = host === 'excel' ? 'excel' : 'word';
 
@@ -230,7 +236,7 @@ export function ScanConvertPage({ host, settings, onNavigate }: SharedPageProps)
     return extractMarkdownTables(outputText);
   }, [tables, outputText]);
 
-  const handleConvert = async () => {
+  const handleConvert = async (overrideModel?: string) => {
     if (files.length === 0) {
       setFeedback({
         tone: 'warning',
@@ -243,10 +249,13 @@ export function ScanConvertPage({ host, settings, onNavigate }: SharedPageProps)
     setFeedback(null);
     setLoading(true);
     try {
+      const effectiveSettings = overrideModel
+        ? { ...settings, selectedModel: overrideModel }
+        : settings;
       const res = await convertMediaToDocument(
         files,
         { mode, target, extraInstruction },
-        settings
+        effectiveSettings
       );
       setOutputText(res.text);
       setTables(res.tables);
@@ -267,18 +276,27 @@ export function ScanConvertPage({ host, settings, onNavigate }: SharedPageProps)
       });
       trackEvent('feature_run', `scan_${target}_${mode}`, '/scan');
 
+      const baseMsg =
+        res.uncertainCount > 0
+          ? `Konversi selesai (${res.modelUsed}). Ditemukan ${res.uncertainCount} tanda [cek ulang?] berwarna kuning untuk Anda periksa.`
+          : `Konversi selesai bersih dengan ${res.modelUsed}. Siap disisipkan atau diunduh.`;
       setFeedback({
         tone: res.uncertainCount > 0 ? 'warning' : 'success',
-        message:
-          res.uncertainCount > 0
-            ? `Konversi selesai (${res.modelUsed}). Ditemukan ${res.uncertainCount} tanda [cek ulang?] berwarna kuning untuk Anda periksa.`
-            : `Konversi selesai bersih dengan ${res.modelUsed}. Siap disisipkan atau diunduh.`,
+        message: res.fallbackNotice
+          ? `${baseMsg} (${res.fallbackNotice})`
+          : baseMsg,
       });
     } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof Error ? err.message : 'Gagal memindai dokumen.',
-      });
+      setFeedback(
+        buildAiErrorFeedback(err, {
+          settings,
+          onUpdateSettings,
+          onRetryWithModel: (nextModel) => {
+            void handleConvert(nextModel);
+          },
+          fallbackMessage: 'Gagal memindai dokumen.',
+        })
+      );
     } finally {
       setLoading(false);
     }
@@ -598,7 +616,7 @@ export function ScanConvertPage({ host, settings, onNavigate }: SharedPageProps)
             type="button"
             whileTap={TACTILE_TAP}
             disabled={loading}
-            onClick={handleConvert}
+            onClick={() => void handleConvert()}
             className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent-emerald)] px-4 py-3 text-sm font-semibold text-[var(--accent-emerald-on)] hover:bg-[var(--accent-emerald-hover)] transition-colors cursor-pointer disabled:opacity-60"
           >
             {loading ? (

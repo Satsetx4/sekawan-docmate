@@ -27,6 +27,8 @@ export const DEFAULT_SETTINGS: DocMateSettings = {
   formulaDelimiter: ';',
   theme: 'dark',
   trackChangesDefault: false,
+  autoFallbackModel: false,
+  cachedModels: undefined,
 };
 
 function safeGetItem(key: string): string | null {
@@ -138,6 +140,8 @@ export function getSettings(): DocMateSettings {
     formulaDelimiter: parsed.formulaDelimiter === ',' ? ',' : ';',
     theme: resolvedTheme,
     trackChangesDefault: Boolean(parsed.trackChangesDefault),
+    autoFallbackModel: Boolean(parsed.autoFallbackModel),
+    cachedModels: Array.isArray(parsed.cachedModels) ? parsed.cachedModels : undefined,
   };
 }
 

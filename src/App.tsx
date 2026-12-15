@@ -19,6 +19,7 @@ import {
   normalizePathname,
   type AppRoute,
 } from '@/components/navConfig';
+import { DocumentFormatterPage } from '@/pages/DocumentFormatterPage';
 import { ExcelAssistPage } from '@/pages/ExcelAssistPage';
 import { HistoryPage } from '@/pages/HistoryPage';
 import { HomePage } from '@/pages/HomePage';
@@ -127,6 +128,8 @@ export function App() {
         return <ScanConvertPage {...sharedProps} />;
       case '/parafrase':
         return <ParaphrasePage {...sharedProps} />;
+      case '/rapikan':
+        return <DocumentFormatterPage {...sharedProps} />;
       case '/excel':
         return <ExcelAssistPage {...sharedProps} />;
       case '/chat':

@@ -33,6 +33,7 @@ import {
 } from '@/lib/safeStorage';
 import { FeatureMetaNav } from '@/components/FeatureMetaNav';
 import { ToastBanner, type BannerFeedback } from '@/components/ToastBanner';
+import { buildAiErrorFeedback } from '@/components/quotaFeedback';
 import type { SharedPageProps } from './pageTypes';
 
 const STYLE_OPTIONS: { value: ParaphraseStyle; label: string; desc: string }[] = [
@@ -74,7 +75,12 @@ interface ParaphraseDraftState {
   useTrackChanges: boolean;
 }
 
-export function ParaphrasePage({ host, settings, onNavigate }: SharedPageProps) {
+export function ParaphrasePage({
+  host,
+  settings,
+  onUpdateSettings,
+  onNavigate,
+}: SharedPageProps) {
   const initialDraft = useMemo(() => getDraft<ParaphraseDraftState>('paraphrase'), []);
 
   const [inputText, setInputText] = useState<string>(initialDraft?.inputText || '');
@@ -150,7 +156,7 @@ export function ParaphrasePage({ host, settings, onNavigate }: SharedPageProps) 
     }
   };
 
-  const handleParaphrase = async () => {
+  const handleParaphrase = async (overrideModel?: string) => {
     if (!inputText.trim()) {
       setFeedback({
         tone: 'warning',
@@ -169,6 +175,10 @@ export function ParaphrasePage({ host, settings, onNavigate }: SharedPageProps) 
             : 'id'
           : undefined;
 
+      const effectiveSettings = overrideModel
+        ? { ...settings, selectedModel: overrideModel }
+        : settings;
+
       const res = await paraphraseAcademic(
         {
           text: inputText,
@@ -177,7 +187,7 @@ export function ParaphrasePage({ host, settings, onNavigate }: SharedPageProps) 
           intensity,
           targetLanguage,
         },
-        settings
+        effectiveSettings
       );
 
       setRewrittenText(res.rewrittenText);
@@ -197,15 +207,24 @@ export function ParaphrasePage({ host, settings, onNavigate }: SharedPageProps) 
       });
       trackEvent('feature_run', `paraphrase_${style}`, '/parafrase');
 
+      const baseMsg = `Parafrase selesai dengan ${res.modelUsed}. Bandingkan Sebelum & Sesudah di bawah.`;
       setFeedback({
         tone: 'success',
-        message: `Parafrase selesai dengan ${res.modelUsed}. Bandingkan Sebelum & Sesudah di bawah.`,
+        message: res.fallbackNotice
+          ? `${baseMsg} (${res.fallbackNotice})`
+          : baseMsg,
       });
     } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof Error ? err.message : 'Gagal memproses parafrase.',
-      });
+      setFeedback(
+        buildAiErrorFeedback(err, {
+          settings,
+          onUpdateSettings,
+          onRetryWithModel: (nextModel) => {
+            void handleParaphrase(nextModel);
+          },
+          fallbackMessage: 'Gagal memproses parafrase.',
+        })
+      );
     } finally {
       setLoading(false);
     }
@@ -427,7 +446,7 @@ export function ParaphrasePage({ host, settings, onNavigate }: SharedPageProps) 
             type="button"
             whileTap={TACTILE_TAP}
             disabled={loading}
-            onClick={handleParaphrase}
+            onClick={() => void handleParaphrase()}
             className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent-emerald)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-emerald-on)] hover:bg-[var(--accent-emerald-hover)] transition-colors cursor-pointer disabled:opacity-60"
           >
             {loading ? (

@@ -13,6 +13,8 @@ import type {
   ParaphraseRequest,
   ParaphraseResult,
   QuickChatResult,
+  QuotaErrorInfo,
+  QuotaErrorKind,
   UploadedMediaItem,
 } from '@/types/docmate';
 
@@ -155,6 +157,166 @@ function requireApiKey(settings: DocMateSettings): string {
   return key;
 }
 
+export class GeminiQuotaError extends Error {
+  public readonly info: QuotaErrorInfo;
+
+  constructor(info: QuotaErrorInfo) {
+    super(info.message);
+    this.name = 'GeminiQuotaError';
+    this.info = info;
+  }
+}
+
+export function isGeminiQuotaError(err: unknown): err is GeminiQuotaError {
+  return (
+    err instanceof GeminiQuotaError ||
+    (typeof err === 'object' &&
+      err !== null &&
+      (err as { name?: string }).name === 'GeminiQuotaError' &&
+      'info' in err)
+  );
+}
+
+export function getBackupModelCandidates(
+  currentModel: string,
+  cachedModels?: GeminiModelInfo[]
+): string[] {
+  const normalizedCurrent = normalizeModelId(currentModel);
+  const pool: GeminiModelInfo[] = [];
+
+  if (Array.isArray(cachedModels) && cachedModels.length > 0) {
+    pool.push(...cachedModels);
+  }
+  pool.push(...FALLBACK_MODELS);
+
+  // Prioritize fast-tier models first for resilient fallback
+  const ordered = [
+    ...pool.filter((m) => m.tier === 'fast'),
+    ...pool.filter((m) => m.tier !== 'fast'),
+  ];
+
+  const seen = new Set<string>();
+  const candidates: string[] = [];
+  for (const m of ordered) {
+    const id = normalizeModelId(m.id || m.name);
+    if (!id || id === normalizedCurrent || seen.has(id)) continue;
+    seen.add(id);
+    candidates.push(id);
+  }
+
+  // Ensure standard safety fallback IDs exist if pool was tiny
+  for (const extra of ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash']) {
+    if (extra !== normalizedCurrent && !seen.has(extra)) {
+      seen.add(extra);
+      candidates.push(extra);
+    }
+  }
+
+  return candidates;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function parseQuotaDetails(
+  bodyText: string,
+  retryAfterHeader: string | null,
+  failedModel: string,
+  suggestedFallbackModel?: string
+): QuotaErrorInfo {
+  let apiMsg = '';
+  let retrySeconds: number | undefined;
+  let quotaText = '';
+
+  try {
+    const parsed = JSON.parse(bodyText) as {
+      error?: {
+        message?: string;
+        details?: Array<{
+          '@type'?: string;
+          retryDelay?: string;
+          violations?: Array<{ quotaId?: string; quotaMetric?: string }>;
+        }>;
+      };
+    };
+    apiMsg = parsed?.error?.message || '';
+    for (const detail of parsed?.error?.details || []) {
+      if (detail.retryDelay) {
+        const secMatch = detail.retryDelay.match(/(\d+(?:\.\d+)?)/);
+        if (secMatch) retrySeconds = Math.ceil(Number(secMatch[1]));
+      }
+      if (Array.isArray(detail.violations)) {
+        quotaText +=
+          ' ' +
+          detail.violations
+            .map((v) => `${v.quotaId || ''} ${v.quotaMetric || ''}`)
+            .join(' ');
+      }
+    }
+  } catch {
+    apiMsg = bodyText;
+  }
+
+  if (retrySeconds === undefined) {
+    const msgMatch = apiMsg.match(/retry\s+in\s+(\d+(?:\.\d+)?)\s*s/i);
+    if (msgMatch) {
+      retrySeconds = Math.ceil(Number(msgMatch[1]));
+    } else if (retryAfterHeader) {
+      const parsedHeader = Number(retryAfterHeader);
+      if (Number.isFinite(parsedHeader) && parsedHeader > 0) {
+        retrySeconds = Math.ceil(parsedHeader);
+      }
+    }
+  }
+
+  const combined = `${apiMsg} ${quotaText}`.toLowerCase();
+  let kind: QuotaErrorKind = 'quota';
+  if (
+    combined.includes('per day') ||
+    combined.includes('perday') ||
+    combined.includes('rpd') ||
+    combined.includes('daily')
+  ) {
+    kind = 'rpd';
+  } else if (
+    combined.includes('per minute') ||
+    combined.includes('perminute') ||
+    combined.includes('rpm') ||
+    combined.includes('tpm') ||
+    combined.includes('rate limit') ||
+    (retrySeconds !== undefined && retrySeconds <= 15)
+  ) {
+    kind = 'rpm';
+    if (retrySeconds === undefined) retrySeconds = 5;
+  }
+
+  const fallbackHint = suggestedFallbackModel
+    ? ` Anda bisa beralih ke model cadangan (${suggestedFallbackModel}).`
+    : '';
+
+  const message =
+    kind === 'rpd'
+      ? `Kuota harian model ${failedModel} sudah habis (RPD).${fallbackHint}`
+      : kind === 'rpm'
+        ? `Batas permintaan per menit model ${failedModel} penuh (RPM). Coba tunggu ${retrySeconds ?? 5} detik.${fallbackHint}`
+        : `Kuota API model ${failedModel} sedang penuh (429).${fallbackHint}`;
+
+  return {
+    kind,
+    failedModel,
+    suggestedFallbackModel,
+    retryAfterSeconds: retrySeconds,
+    message,
+  };
+}
+
+export interface GeminiCallOptions {
+  autoFallback?: boolean;
+  cachedModels?: GeminiModelInfo[];
+  onRetryWait?: (seconds: number) => void;
+}
+
 interface GeminiPart {
   text?: string;
   inlineData?: {
@@ -172,27 +334,23 @@ interface GeminiRequestBody {
   };
 }
 
-async function callGeminiGenerateContent(
+async function executeSingleGenerateRequest(
   apiKey: string,
   modelId: string,
   body: GeminiRequestBody
-): Promise<{ text: string; modelUsed: string }> {
+): Promise<Response> {
   const cleanModel = normalizeModelId(modelId || 'gemini-4-hydrogen');
   const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  const response = await fetch(url, {
+  return fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
   });
+}
 
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(extractGeminiErrorMessage(response.status, errText));
-  }
-
+async function extractTextFromGeminiResponse(response: Response): Promise<string> {
   const data = (await response.json()) as {
     candidates?: Array<{
       content?: { parts?: Array<{ text?: string }> };
@@ -214,7 +372,113 @@ async function callGeminiGenerateContent(
         : 'Gemini mengembalikan respons kosong. Silakan coba lagi.'
     );
   }
+  return text;
+}
 
+async function callGeminiGenerateContent(
+  apiKey: string,
+  modelId: string,
+  body: GeminiRequestBody,
+  options?: GeminiCallOptions
+): Promise<{ text: string; modelUsed: string; fallbackNotice?: string }> {
+  const cleanModel = normalizeModelId(modelId || 'gemini-4-hydrogen');
+  let response = await executeSingleGenerateRequest(apiKey, cleanModel, body);
+
+  if (response.status === 429) {
+    const errText = await response.text();
+    const candidates = getBackupModelCandidates(cleanModel, options?.cachedModels);
+    const suggested = candidates[0];
+    const quotaInfo = parseQuotaDetails(
+      errText,
+      response.headers.get('Retry-After'),
+      cleanModel,
+      suggested
+    );
+
+    // Retry once on short RPM limit
+    if (
+      quotaInfo.kind === 'rpm' &&
+      (quotaInfo.retryAfterSeconds ?? 5) <= 15
+    ) {
+      const waitSec = Math.max(1, quotaInfo.retryAfterSeconds ?? 5);
+      options?.onRetryWait?.(waitSec);
+      await sleepMs(waitSec * 1000);
+      response = await executeSingleGenerateRequest(apiKey, cleanModel, body);
+    } else {
+      // Immediate 429 without short RPM retry: try fallback if enabled
+      if (options?.autoFallback && suggested) {
+        const backupResp = await executeSingleGenerateRequest(apiKey, suggested, body);
+        if (backupResp.ok) {
+          const text = await extractTextFromGeminiResponse(backupResp);
+          return {
+            text,
+            modelUsed: suggested,
+            fallbackNotice: `Kuota ${cleanModel} penuh, otomatis dialihkan ke ${suggested}.`,
+          };
+        }
+        if (backupResp.status === 429) {
+          const backupErrText = await backupResp.text();
+          throw new GeminiQuotaError(
+            parseQuotaDetails(
+              backupErrText,
+              backupResp.headers.get('Retry-After'),
+              suggested,
+              candidates[1]
+            )
+          );
+        }
+        const backupErr = await backupResp.text();
+        throw new Error(extractGeminiErrorMessage(backupResp.status, backupErr));
+      }
+
+      throw new GeminiQuotaError(quotaInfo);
+    }
+
+    // If RPM retry still returned 429
+    if (response.status === 429) {
+      const retryErrText = await response.text();
+      if (options?.autoFallback && suggested) {
+        const backupResp = await executeSingleGenerateRequest(apiKey, suggested, body);
+        if (backupResp.ok) {
+          const text = await extractTextFromGeminiResponse(backupResp);
+          return {
+            text,
+            modelUsed: suggested,
+            fallbackNotice: `Kuota ${cleanModel} penuh, otomatis dialihkan ke ${suggested}.`,
+          };
+        }
+        if (backupResp.status === 429) {
+          const backupErrText = await backupResp.text();
+          throw new GeminiQuotaError(
+            parseQuotaDetails(
+              backupErrText,
+              backupResp.headers.get('Retry-After'),
+              suggested,
+              candidates[1]
+            )
+          );
+        }
+        const backupErr = await backupResp.text();
+        throw new Error(extractGeminiErrorMessage(backupResp.status, backupErr));
+      }
+
+      throw new GeminiQuotaError(
+        parseQuotaDetails(
+          retryErrText,
+          response.headers.get('Retry-After'),
+          cleanModel,
+          suggested
+        )
+      );
+    }
+  }
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(extractGeminiErrorMessage(response.status, errText));
+  }
+
+  const text = await extractTextFromGeminiResponse(response);
   return { text, modelUsed: cleanModel };
 }
 
@@ -414,32 +678,59 @@ export async function generateLetter(
     akademis: 'Bahasa akademis formal, terstruktur, dan objektif.',
   };
 
-  const systemPrompt = `Anda adalah sekretaris senior dan editor surat profesional.
-Tugas Anda: menulis surat yang siap tempel ke Microsoft Word atau diekspor ke .docx.
+  const lowerType = req.letterType.toLowerCase();
+  const isNonCorrespondence =
+    /pernyataan|kuasa|keterangan|tugas|berita\s+acara|pakta|kesepakatan|perjanjian/i.test(
+      lowerType
+    );
+  const hasRecipient = Boolean(req.recipient && req.recipient.trim().length > 0);
+  const isTwoParty = /kuasa|kesepakatan|perjanjian/i.test(lowerType);
+
+  const structureRule =
+    isNonCorrespondence || !hasRecipient
+      ? `2. FORMAT NON-KORESPONDENSI / TANPA PENERIMA KHUSUS:
+   - JANGAN memaksakan menulis "Kepada Yth.", alamat tujuan, atau baris "Perihal:" jika penerima kosong atau jenis suratnya (${req.letterType}) memang bukan surat korespondensi.
+   - Mulailah dengan judul kapital tebal di bagian atas (misal **SURAT PERNYATAAN**, **SURAT KUASA**, **SURAT KETERANGAN**) diikuti nomor surat bila relevan.
+   - Untuk data identitas/pihak, gunakan format baris bersih "Label : Nilai" (satu baris per field, misalnya "Nama : ...", "NIK : ...", "Jabatan : ...", "Alamat : ...").`
+      : `2. Gunakan struktur korespondensi resmi yang rapi (tempat & tanggal jika diminta, Perihal, Yth. Penerima, salam pembuka, isi paragraf yang jelas, penutup, dan blok tanda tangan).`;
+
+  const signatureRule = isTwoParty
+    ? `5. Untuk surat dua pihak (${req.letterType}), susun blok tanda tangan 2 kolom dengan pemisah pipa "|" agar rapi berdampingan, contoh:
+Pihak Pertama / Pemberi Kuasa | Pihak Kedua / Penerima Kuasa
+[Nama Pihak Pertama] | [Nama Pihak Kedua]`
+    : `5. Akhiri dengan blok tanda tangan bersih di bagian bawah (salam penutup/yang menyatakan, ruang tanda tangan, lalu nama terang).`;
+
+  const systemPrompt = `Anda adalah sekretaris senior dan editor surat profesional Indonesia.
+Tugas Anda: menulis surat siap pakai untuk Microsoft Word atau diekspor ke .docx.
 ATURAN KETAT:
 1. JANGAN memaksakan kop surat / header instansi jika pengguna tidak memintanya di poin isi.
-2. Gunakan struktur surat yang rapi (tanggal jika relevan, perihal, tujuan, salam pembuka, isi paragraf yang jelas, penutup, dan blok tanda tangan).
-3. Jangan menyertakan basa-basi AI seperti "Berikut adalah draf surat...". Langsung tulis isi suratnya saja dalam format teks/Markdown bersih (gunakan **bold** secukupnya untuk judul/perihal jika perlu).
-4. Hindari placeholder membingungkan; jika ada detail spesifik yang belum diisi (seperti tanggal/nomor surat), gunakan tanda kurung siku yang jelas seperti [Tanggal Surat].`;
+${structureRule}
+3. Jangan menyertakan basa-basi AI seperti "Berikut adalah draf surat...". Langsung tulis isi suratnya saja dalam format teks/Markdown bersih.
+4. Hindari placeholder membingungkan; jika ada detail spesifik yang belum diisi (seperti tanggal/NIK/nomor surat), gunakan tanda kurung siku yang jelas seperti [Tanggal Surat] atau [NIK].
+${signatureRule}`;
 
   const userPrompt = `Buatlah surat dengan detail berikut:
 - Jenis Surat: ${req.letterType}
 - Bahasa: ${req.language === 'en' ? 'Inggris (English)' : 'Indonesia'}
 - Nada / Gaya: ${toneGuide[req.tone]}
-- Penerima / Tujuan: ${req.recipient || '(sesuaikan konteks)'}
-- Pengirim: ${req.sender || '(sesuaikan konteks)'}
-- Perihal / Subjek: ${req.subject || '(tentukan perihal yang tepat)'}
+- Penerima / Tujuan: ${hasRecipient ? req.recipient?.trim() : '(Tidak ada / tidak perlu bagian Kepada Yth.)'}
+- Pengirim / Pembuat Surat: ${req.sender?.trim() || '(sesuaikan konteks)'}
+- Perihal / Judul Spesifik: ${req.subject?.trim() || '(sesuaikan jenis surat)'}
 - Sertakan tempat & tanggal: ${req.includeDateLocation !== false ? 'Ya' : 'Tidak perlu'}
 - Poin-poin penting isi surat:
 ${req.keyPoints}`;
 
-  const { text, modelUsed } = await callGeminiGenerateContent(
+  const { text, modelUsed, fallbackNotice } = await callGeminiGenerateContent(
     apiKey,
     settings.selectedModel,
     {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
       generationConfig: { temperature: 0.45 },
+    },
+    {
+      autoFallback: settings.autoFallbackModel,
+      cachedModels: settings.cachedModels,
     }
   );
 
@@ -447,6 +738,7 @@ ${req.keyPoints}`;
     title: req.subject?.trim() || req.letterType.trim() || 'Draf Surat',
     content: text,
     modelUsed,
+    fallbackNotice,
   };
 }
 
@@ -491,13 +783,17 @@ ATURAN WAJIB:
       : `Proses ${files.length} lampiran gambar/PDF di atas sesuai instruksi sistem.`,
   });
 
-  const { text, modelUsed } = await callGeminiGenerateContent(
+  const { text, modelUsed, fallbackNotice } = await callGeminiGenerateContent(
     apiKey,
     settings.selectedModel,
     {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: 'user', parts }],
       generationConfig: { temperature: 0.15 },
+    },
+    {
+      autoFallback: settings.autoFallbackModel,
+      cachedModels: settings.cachedModels,
     }
   );
 
@@ -509,6 +805,7 @@ ATURAN WAJIB:
     tables,
     uncertainCount,
     modelUsed,
+    fallbackNotice,
   };
 }
 
@@ -564,7 +861,7 @@ Teks Asli:
 ${cleanText}
 """`;
 
-  const { text, modelUsed } = await callGeminiGenerateContent(
+  const { text, modelUsed, fallbackNotice } = await callGeminiGenerateContent(
     apiKey,
     settings.selectedModel,
     {
@@ -574,6 +871,10 @@ ${cleanText}
         temperature: req.intensity === 'deep' ? 0.55 : 0.35,
         responseMimeType: 'application/json',
       },
+    },
+    {
+      autoFallback: settings.autoFallbackModel,
+      cachedModels: settings.cachedModels,
     }
   );
 
@@ -590,6 +891,7 @@ ${cleanText}
         ? parsed.changesSummary.map((s) => String(s))
         : ['Struktur kalimat dan diksi telah disesuaikan.'],
       modelUsed,
+      fallbackNotice,
     };
   }
 
@@ -598,6 +900,7 @@ ${cleanText}
     rewrittenText: text.trim(),
     changesSummary: ['Teks telah diparafrase sesuai gaya yang dipilih.'],
     modelUsed,
+    fallbackNotice,
   };
 }
 
@@ -639,7 +942,7 @@ ATURAN WAJIB:
   const userPrompt = `Tujuan pengguna: ${req.goal.trim()}
 ${contextLines.length > 0 ? `\nKonteks Sheet Saat Ini:\n${contextLines.join('\n')}` : '\n(Tidak ada range terpilih, gunakan contoh referensi sel standar seperti A2:A100.)'}`;
 
-  const { text, modelUsed } = await callGeminiGenerateContent(
+  const { text, modelUsed, fallbackNotice } = await callGeminiGenerateContent(
     apiKey,
     settings.selectedModel,
     {
@@ -649,6 +952,10 @@ ${contextLines.length > 0 ? `\nKonteks Sheet Saat Ini:\n${contextLines.join('\n'
         temperature: 0.2,
         responseMimeType: 'application/json',
       },
+    },
+    {
+      autoFallback: settings.autoFallbackModel,
+      cachedModels: settings.cachedModels,
     }
   );
 
@@ -669,6 +976,7 @@ ${contextLines.length > 0 ? `\nKonteks Sheet Saat Ini:\n${contextLines.join('\n'
         parsed.explanation?.trim() || 'Rumus siap ditempel ke sel Excel Anda.',
       exampleUsage: parsed.exampleUsage?.trim(),
       modelUsed,
+      fallbackNotice,
     };
   }
 
@@ -677,6 +985,7 @@ ${contextLines.length > 0 ? `\nKonteks Sheet Saat Ini:\n${contextLines.join('\n'
     formulaId: convertFormulaDelimiter(text.trim(), ';'),
     explanation: 'Rumus dihasilkan langsung oleh Gemini.',
     modelUsed,
+    fallbackNotice,
   };
 }
 
@@ -704,7 +1013,7 @@ ${req.headerName ? `Nama Kolom: ${req.headerName}` : ''}
 Data (${req.rows.length} baris):
 ${numberedRows}`;
 
-  const { text, modelUsed } = await callGeminiGenerateContent(
+  const { text, modelUsed, fallbackNotice } = await callGeminiGenerateContent(
     apiKey,
     settings.selectedModel,
     {
@@ -714,6 +1023,10 @@ ${numberedRows}`;
         temperature: 0.2,
         responseMimeType: 'application/json',
       },
+    },
+    {
+      autoFallback: settings.autoFallbackModel,
+      cachedModels: settings.cachedModels,
     }
   );
 
@@ -731,6 +1044,7 @@ ${numberedRows}`;
       parsed?.summary?.trim() ||
       `Berhasil memproses ${req.rows.length} baris data.`,
     modelUsed,
+    fallbackNotice,
   };
 }
 
@@ -751,18 +1065,108 @@ Jawablah dengan Bahasa Indonesia yang jelas, rapi, dan langsung siap pakai (jika
     ? `Konteks teks dari dokumen saat ini:\n"""\n${contextText.trim()}\n"""\n\nPermintaan pengguna:\n${prompt.trim()}`
     : prompt.trim();
 
-  const { text, modelUsed } = await callGeminiGenerateContent(
+  const { text, modelUsed, fallbackNotice } = await callGeminiGenerateContent(
     apiKey,
     settings.selectedModel,
     {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
       generationConfig: { temperature: 0.4 },
+    },
+    {
+      autoFallback: settings.autoFallbackModel,
+      cachedModels: settings.cachedModels,
     }
   );
 
   return {
     reply: text,
     modelUsed,
+    fallbackNotice,
+  };
+}
+
+function splitParagraphsIntoChunks(text: string, maxChars = 3500): string[] {
+  const paragraphs = text.replace(/\r\n/g, '\n').split('\n');
+  const chunks: string[] = [];
+  let current: string[] = [];
+  let currentLen = 0;
+
+  for (const para of paragraphs) {
+    const addLen = para.length + 1;
+    if (current.length > 0 && currentLen + addLen > maxChars) {
+      chunks.push(current.join('\n'));
+      current = [para];
+      currentLen = addLen;
+    } else {
+      current.push(para);
+      currentLen += addLen;
+    }
+  }
+
+  if (current.length > 0) {
+    chunks.push(current.join('\n'));
+  }
+
+  return chunks.filter((c) => c.trim().length > 0);
+}
+
+export async function polishDocumentChunks(
+  text: string,
+  settings: DocMateSettings,
+  onProgress?: (done: number, total: number) => void
+): Promise<{ text: string; modelUsed: string; fallbackNotice?: string }> {
+  const apiKey = requireApiKey(settings);
+  const clean = text.trim();
+  if (!clean) {
+    throw new Error('Tidak ada teks naskah yang dapat dirapikan.');
+  }
+
+  const chunks = splitParagraphsIntoChunks(clean, 3500);
+  const total = chunks.length;
+  onProgress?.(0, total);
+
+  const systemPrompt = `Anda adalah editor naskah akademik dan EYD/PUEBI senior.
+ATURAN KETAT:
+1. Perbaiki HANYA kesalahan ketik (typo), ejaan sesuai EYD V / PUEBI, tanda baca, serta huruf kapital yang keliru.
+2. JANGAN mengubah makna kalimat, JANGAN menambah atau menghapus paragraf, dan JANGAN mengubah judul/nomor struktur seperti "BAB I", "1.1 Latar Belakang", atau daftar pustaka.
+3. Pertahankan pemisah baris antar paragraf persis seperti input.
+4. Keluarkan langsung teks hasil perbaikan tanpa kalimat pengantar atau penutup.`;
+
+  const polishedChunks: string[] = [];
+  let lastModelUsed = settings.selectedModel;
+  let lastFallbackNotice: string | undefined;
+
+  for (let i = 0; i < chunks.length; i += 1) {
+    if (i > 0) {
+      // Polite pause between chunks to avoid RPM spikes
+      await sleepMs(1500);
+    }
+
+    const { text: chunkOut, modelUsed, fallbackNotice } =
+      await callGeminiGenerateContent(
+        apiKey,
+        lastModelUsed,
+        {
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: chunks[i] }] }],
+          generationConfig: { temperature: 0.15 },
+        },
+        {
+          autoFallback: settings.autoFallbackModel,
+          cachedModels: settings.cachedModels,
+        }
+      );
+
+    polishedChunks.push(chunkOut);
+    lastModelUsed = modelUsed;
+    if (fallbackNotice) lastFallbackNotice = fallbackNotice;
+    onProgress?.(i + 1, total);
+  }
+
+  return {
+    text: polishedChunks.join('\n'),
+    modelUsed: lastModelUsed,
+    fallbackNotice: lastFallbackNotice,
   };
 }
